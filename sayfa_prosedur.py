@@ -1,4 +1,4 @@
-# Prosedürler (pWPS / WPS) sayfası
+# WPS-PWPS dökümanları sayfası
 
 import pandas as pd
 import streamlit as st
@@ -18,16 +18,74 @@ def aralik(alt, ust):
 
 def aralik_hatasi(ad, alt, ust):
     if alt is not None and ust is not None and alt > ust:
-        return f"{ad}: en az değer, en çok değerden büyük olamaz."
+        return f"{ad}: alt değer, üst değerden büyük olamaz."
     return None
 
 
+def k_paneli():
+    """Isı girdisi formülündeki katsayı (k): değeri kullanıcı girer."""
+    try:
+        satir = (
+            sb().table("ayar").select("*").eq("anahtar", "isi_girdisi_k").execute().data
+        )
+    except Exception:
+        st.error("Isı girdisi ayarı okunamadı. Tablo izinlerini kontrol edin.")
+        return
+    k = satir[0]["deger"] if satir else None
+    k_durum = satir[0]["durum"] if satir else None
+
+    with st.expander("Isı girdisi hesabı ve katsayı (k) ayarı", expanded=k is None):
+        st.caption(
+            "Formül: Q = k × U × I × 60 / (v × 1000)  [kJ/mm]  "
+            "(U: gerilim V, I: akım A, v: hız mm/dk). "
+            "Alt değer: en düşük U ve I ile en yüksek v. "
+            "Üst değer: en yüksek U ve I ile en düşük v."
+        )
+        if k is None:
+            st.warning(
+                "Katsayı (k) girilmemiş, bu yüzden WPS ısı girdisi hesaplanmıyor. "
+                "Değeri kendi lisanslı standardınızdan girin; programda standart değeri yoktur."
+            )
+        else:
+            st.info(f"Kullanılan katsayı: k = {k:g} (durum: {k_durum}).")
+            if k_durum == "DEMO":
+                st.warning("k değeri DEMO: bu yüzden hesaplanan ısı girdisi değerleri de DEMO'dur.")
+
+        if st.session_state["kullanici"]["rol"] == "muhendis":
+            with st.form("k_formu", clear_on_submit=True):
+                yeni_k = st.number_input("Yeni k değeri", value=None, min_value=0.0, max_value=1.0)
+                dogrulandi = st.checkbox("Bu değeri kendi standardımdan doğruladım")
+                kaydet_k = st.form_submit_button("k değerini kaydet")
+            if kaydet_k:
+                if yeni_k is None:
+                    st.error("Bir k değeri girin.")
+                else:
+                    try:
+                        sb().table("ayar").upsert(
+                            {
+                                "anahtar": "isi_girdisi_k",
+                                "deger": yeni_k,
+                                "aciklama": "WPS ısı girdisi formülündeki katsayı (kullanıcı girer)",
+                                "durum": "Doğrulandı" if dogrulandi else "DEMO",
+                            },
+                            on_conflict="anahtar",
+                        ).execute()
+                        st.success("k değeri kaydedildi, tüm WPS ısı girdileri yeniden hesaplandı.")
+                    except Exception:
+                        st.error("k değeri kaydedilemedi.")
+        else:
+            st.caption("k değerini yalnızca kaynak mühendisi değiştirebilir.")
+
+
 def ekran():
-    st.header("Prosedürler (pWPS / WPS)")
+    st.header("WPS-PWPS dökümanları")
     st.caption(
         "TEST/DEMO sürümü: gerçek standart değeri girmeyin. Aralıkları mühendis girer; "
-        "program WPQR değerinden WPS aralığı hesaplamaz. Bir WPS tek WPQR'a dayanır."
+        "program WPQR değerinden WPS aralığı hesaplamaz. Bir WPS tek WPQR'a dayanır. "
+        "WPS ısı girdisi, girdiğiniz aralıklardan otomatik hesaplanır."
     )
+
+    k_paneli()
 
     try:
         malzemeler = harita("malzeme_grubu", lambda s: f"{s['grup_kodu']} [{s['durum']}]")
@@ -57,19 +115,19 @@ def ekran():
         gaz_id = secim("Koruyucu gaz", gazlar, "p_gaz")
         wpqr_id = secim("Dayanak WPQR (en fazla bir)", wpqr_adlari, "p_wpqr")
 
-        st.markdown("**Aralıklar (en az – en çok)**")
+        st.markdown("**Aralıklar (alt – üst)**")
         s1, s2 = st.columns(2)
-        kal_min = s1.number_input("Kalınlık en az (mm)", value=None, min_value=0.0)
-        kal_max = s2.number_input("Kalınlık en çok (mm)", value=None, min_value=0.0)
+        kal_min = s1.number_input("Kalınlık alt (mm)", value=None, min_value=0.0)
+        kal_max = s2.number_input("Kalınlık üst (mm)", value=None, min_value=0.0)
         a1, a2 = st.columns(2)
-        akim_min = a1.number_input("Akım en az (A)", value=None, min_value=0.0)
-        akim_max = a2.number_input("Akım en çok (A)", value=None, min_value=0.0)
+        akim_min = a1.number_input("Akım alt (A)", value=None, min_value=0.0)
+        akim_max = a2.number_input("Akım üst (A)", value=None, min_value=0.0)
         g1, g2 = st.columns(2)
-        ger_min = g1.number_input("Gerilim en az (V)", value=None, min_value=0.0)
-        ger_max = g2.number_input("Gerilim en çok (V)", value=None, min_value=0.0)
+        ger_min = g1.number_input("Gerilim alt (V)", value=None, min_value=0.0)
+        ger_max = g2.number_input("Gerilim üst (V)", value=None, min_value=0.0)
         h1, h2 = st.columns(2)
-        hiz_min = h1.number_input("Hız en az (mm/dk)", value=None, min_value=0.0)
-        hiz_max = h2.number_input("Hız en çok (mm/dk)", value=None, min_value=0.0)
+        hiz_min = h1.number_input("Hız alt (mm/dk)", value=None, min_value=0.0)
+        hiz_max = h2.number_input("Hız üst (mm/dk)", value=None, min_value=0.0)
         kaydet = st.form_submit_button("Prosedürü kaydet")
 
     if kaydet:
@@ -113,12 +171,15 @@ def ekran():
                     )
                     .execute()
                 )
-                yeni_id = yanit.data[0]["id"]
+                yeni = yanit.data[0]
                 st.success("Prosedür kaydedildi (durum: Taslak).")
+                isi = aralik(yeni.get("isi_girdisi_min_kj_mm"), yeni.get("isi_girdisi_max_kj_mm"))
+                if isi:
+                    st.info(f"Hesaplanan ısı girdisi: {isi} kJ/mm")
                 if wpqr_id is not None:
                     try:
                         sb().table("prosedur_wpqr").insert(
-                            {"prosedur_id": yeni_id, "wpqr_id": wpqr_id}
+                            {"prosedur_id": yeni["id"], "wpqr_id": wpqr_id}
                         ).execute()
                         st.success("Dayanak WPQR bağlandı.")
                     except Exception:
@@ -169,6 +230,7 @@ def ekran():
         st.info("Henüz prosedür yok.")
         return
     try:
+        prosedurler = oku("prosedur")
         baglar = {
             b["prosedur_id"]: b["wpqr_id"]
             for b in sb().table("prosedur_wpqr").select("*").execute().data
@@ -192,10 +254,16 @@ def ekran():
                 "Akım (A)": aralik(p["akim_min_a"], p["akim_max_a"]),
                 "Gerilim (V)": aralik(p["gerilim_min_v"], p["gerilim_max_v"]),
                 "Hız (mm/dk)": aralik(p["hiz_min_mm_dk"], p["hiz_max_mm_dk"]),
+                "Isı girdisi (kJ/mm)": aralik(
+                    p.get("isi_girdisi_min_kj_mm"), p.get("isi_girdisi_max_kj_mm")
+                ),
                 "Dayanak WPQR": w["numara"] if w else "",
-                "WPQR akım (A)": w["akim_a"] if w else None,
-                "WPQR gerilim (V)": w["gerilim_v"] if w else None,
-                "WPQR hız (mm/dk)": w["hiz_mm_dk"] if w else None,
+                "WPQR akım (A)": aralik(w.get("akim_min_a"), w.get("akim_max_a")) if w else "",
+                "WPQR gerilim (V)": aralik(w.get("gerilim_min_v"), w.get("gerilim_max_v")) if w else "",
+                "WPQR hız (mm/dk)": aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")) if w else "",
+                "WPQR ısı girdisi (kJ/mm)": aralik(
+                    w.get("isi_girdisi_min_kj_mm"), w.get("isi_girdisi_max_kj_mm")
+                ) if w else "",
                 "Durum": p["durum"],
             }
         )
