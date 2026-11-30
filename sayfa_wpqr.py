@@ -1,16 +1,18 @@
-# WPQR sayfası
+# WPQR dökümanları sayfası
 
 import pandas as pd
 import streamlit as st
 
 from ortak import harita, oku, sb, secim
+from sayfa_prosedur import aralik, aralik_hatasi
 
 
 def ekran():
-    st.header("WPQR")
+    st.header("WPQR dökümanları")
     st.caption(
         "TEST/DEMO sürümü: gerçek standart değeri girmeyin. "
-        "Test türü listesi standarttan gelecek; şimdilik serbest yazıdır."
+        "Test türü listesi standarttan gelecek; şimdilik serbest yazıdır. "
+        "WPQR ısı girdisi elle girilir, program hesaplamaz."
     )
 
     try:
@@ -32,16 +34,40 @@ def ekran():
         kalinlik = st.number_input("Kalınlık (mm)", value=None, min_value=0.0)
         dolgu_id = secim("Dolgu malzemesi", dolgular, "w_dolgu")
         gaz_id = secim("Koruyucu gaz", gazlar, "w_gaz")
-        st.markdown("**Test sırasında kullanılan değerler (tek değer)**")
-        akim = st.number_input("Akım (A)", value=None, min_value=0.0)
-        gerilim = st.number_input("Gerilim (V)", value=None, min_value=0.0)
-        hiz = st.number_input("Kaynak hızı (mm/dk)", value=None, min_value=0.0)
+
+        st.markdown("**Test sırasında kullanılan değerler (alt – üst)**")
+        a1, a2 = st.columns(2)
+        akim_min = a1.number_input("Akım alt (A)", value=None, min_value=0.0)
+        akim_max = a2.number_input("Akım üst (A)", value=None, min_value=0.0)
+        g1, g2 = st.columns(2)
+        ger_min = g1.number_input("Gerilim alt (V)", value=None, min_value=0.0)
+        ger_max = g2.number_input("Gerilim üst (V)", value=None, min_value=0.0)
+        h1, h2 = st.columns(2)
+        hiz_min = h1.number_input("Hız alt (mm/dk)", value=None, min_value=0.0)
+        hiz_max = h2.number_input("Hız üst (mm/dk)", value=None, min_value=0.0)
+        i1, i2 = st.columns(2)
+        isi_min = i1.number_input("Isı girdisi alt (kJ/mm), elle", value=None, min_value=0.0)
+        isi_max = i2.number_input("Isı girdisi üst (kJ/mm), elle", value=None, min_value=0.0)
+
         tarih = st.date_input("Tarih", value=None, format="DD.MM.YYYY")
         ozet = st.text_area("Sonuç özeti")
         kaydet = st.form_submit_button("WPQR'ı kaydet")
     if kaydet:
+        hatalar = [
+            h
+            for h in (
+                aralik_hatasi("Akım", akim_min, akim_max),
+                aralik_hatasi("Gerilim", ger_min, ger_max),
+                aralik_hatasi("Hız", hiz_min, hiz_max),
+                aralik_hatasi("Isı girdisi", isi_min, isi_max),
+            )
+            if h
+        ]
         if not numara.strip():
             st.error("WPQR numarası zorunludur.")
+        elif hatalar:
+            for h in hatalar:
+                st.error(h)
         else:
             try:
                 sb().table("wpqr").insert(
@@ -52,9 +78,14 @@ def ekran():
                         "kalinlik_mm": kalinlik,
                         "dolgu_malzemesi_id": dolgu_id,
                         "koruma_gazi_id": gaz_id,
-                        "akim_a": akim,
-                        "gerilim_v": gerilim,
-                        "hiz_mm_dk": hiz,
+                        "akim_min_a": akim_min,
+                        "akim_max_a": akim_max,
+                        "gerilim_min_v": ger_min,
+                        "gerilim_max_v": ger_max,
+                        "hiz_min_mm_dk": hiz_min,
+                        "hiz_max_mm_dk": hiz_max,
+                        "isi_girdisi_min_kj_mm": isi_min,
+                        "isi_girdisi_max_kj_mm": isi_max,
                         "tarih": tarih.isoformat() if tarih else None,
                         "sonuc_ozeti": ozet.strip() or None,
                     }
@@ -83,9 +114,12 @@ def ekran():
                 "Kalınlık (mm)": w["kalinlik_mm"],
                 "Dolgu": dolgular.get(w["dolgu_malzemesi_id"], ""),
                 "Gaz": gazlar.get(w["koruma_gazi_id"], ""),
-                "Akım (A)": w["akim_a"],
-                "Gerilim (V)": w["gerilim_v"],
-                "Hız (mm/dk)": w["hiz_mm_dk"],
+                "Akım (A)": aralik(w.get("akim_min_a"), w.get("akim_max_a")),
+                "Gerilim (V)": aralik(w.get("gerilim_min_v"), w.get("gerilim_max_v")),
+                "Hız (mm/dk)": aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")),
+                "Isı girdisi (kJ/mm)": aralik(
+                    w.get("isi_girdisi_min_kj_mm"), w.get("isi_girdisi_max_kj_mm")
+                ),
                 "Tarih": w["tarih"],
                 "Sonuç özeti": w["sonuc_ozeti"],
                 "Durum": w["durum"],
