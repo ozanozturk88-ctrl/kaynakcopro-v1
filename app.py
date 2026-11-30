@@ -16,10 +16,10 @@ from ortak import ROL_ADI, giris_ekrani, sb
 # Menüye yeni sayfa eklemek için buraya bir satır eklenir.
 SAYFALAR = {
     "Projeler": sayfa_proje.ekran,
-    "Birleşimler": sayfa_birlesim.ekran,
-    "Prosedürler (pWPS/WPS)": sayfa_prosedur.ekran,
-    "WPQR": sayfa_wpqr.ekran,
-    "Personel ve belgeler": sayfa_personel.ekran,
+    "Proje Kaynak Haritası": sayfa_birlesim.ekran,
+    "WPS-PWPS dökümanları": sayfa_prosedur.ekran,
+    "WPQR dökümanları": sayfa_wpqr.ekran,
+    "WQT ve Personel dökümanları": sayfa_personel.ekran,
     "Kullanıcılar": sayfa_kullanici.ekran,
 }
 
