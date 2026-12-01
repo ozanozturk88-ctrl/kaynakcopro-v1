@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from ortak import MEKANIZASYON_ADI, TUR_ADI, harita, oku, sb
+from testdurum import test_nr_metni, testleri_yukle
 
 
 def baglari_oku(tablo):
@@ -37,7 +38,7 @@ def ekran():
     st.caption(
         "TEST/DEMO sürümü. Her kaynak (W1, W2, W3...) tek bir WPS'e bağlıdır; WPQR, "
         "o WPS'in dayanak WPQR'ından gelir. Bir parçada birden fazla kaynak olabilir. "
-        "Test numaraları, Testler bölümü kurulunca burada görünecek."
+        "Test Nr yanındaki ışık: 🟢 OK, 🔴 NOK, 🟡 Yapılmadı."
     )
     rol = st.session_state["kullanici"]["rol"]
     yazabilir = rol in ("muhendis", "vekil")
@@ -269,6 +270,15 @@ def ekran():
         return
     st.metric("Bu projedeki kaynak sayısı", len(kaynaklar))
 
+    test_metinleri = {}
+    try:
+        testler_kaynak = {}
+        for t in testleri_yukle([pid]):
+            testler_kaynak.setdefault(t["kaynak_id"], []).append(t)
+        test_metinleri = {kid: test_nr_metni(ts) for kid, ts in testler_kaynak.items()}
+    except Exception:
+        st.warning("Test bilgileri okunamadı.")
+
     harita_satirlari = []
     detay_satirlari = []
     for k in kaynaklar:
@@ -285,7 +295,7 @@ def ekran():
                 "Kabin Nr": k["kabin_no"] or "",
                 "Kaynak Makine Adı": k["kaynak_makine_adi"] or "",
                 "Makine Nr": k["makine_no"] or "",
-                "Test Nr": "",
+                "Test Nr": test_metinleri.get(k["id"], ""),
             }
         )
         per_ids = [x["personel_id"] for x in per_baglari if x["birlesim_id"] == k["id"]]
