@@ -1,0 +1,93 @@
+# Test durumu yardımcıları: Proje Kaynak Haritası, Projeler ve Genel Bakış sayfaları ortak kullanır
+
+from ortak import sb
+
+SONUC_ISARETI = {"OK": "🟢 OK", "NOK": "🔴 NOK", "Yapılmadı": "🟡 Yapılmadı"}
+ONAYLI_DURUMLAR = ("Onaylandı", "Yürürlükte")
+
+
+def testleri_birlestir(planlar, sonuclar, yontem_kodlari):
+    """Devreye alma planlarını sonuç satırlarıyla birleştirir."""
+    sonuc_haritasi = {s["plan_id"]: s for s in sonuclar}
+    testler = []
+    for p in planlar:
+        if p["plan_turu"] != "devreye_alma":
+            continue
+        s = sonuc_haritasi.get(p["id"])
+        if s is None:
+            continue
+        testler.append(
+            {
+                "proje_id": p["proje_id"],
+                "kaynak_id": p["kaynak_id"],
+                "yontem": yontem_kodlari.get(p["yontem_id"], "?"),
+                "dayanak": p["dayanak"],
+                "dayanak_notu": p["dayanak_notu"],
+                "test_no": s["test_no"],
+                "sonuc": s["sonuc"],
+                "durum": s["durum"],
+                "tarih": s["tarih"],
+                "not": s["not_metni"],
+            }
+        )
+    return testler
+
+
+def testleri_yukle(proje_idleri=None):
+    """Devreye alma testlerini yükler. proje_idleri verilirse yalnızca o projelerinkini getirir."""
+    sorgu = sb().table("test_plani").select("*").eq("plan_turu", "devreye_alma")
+    if proje_idleri is not None:
+        if not proje_idleri:
+            return []
+        sorgu = sorgu.in_("proje_id", list(proje_idleri))
+    planlar = sorgu.execute().data
+    if not planlar:
+        return []
+    sonuclar = (
+        sb()
+        .table("test_sonucu")
+        .select("*")
+        .in_("plan_id", [p["id"] for p in planlar])
+        .execute()
+        .data
+    )
+    yontemler = {y["id"]: y["kod"] for y in sb().table("test_yontemi").select("*").execute().data}
+    return testleri_birlestir(planlar, sonuclar, yontemler)
+
+
+def ozet(testler):
+    return {
+        "toplam": len(testler),
+        "ok": sum(1 for t in testler if t["sonuc"] == "OK"),
+        "nok": sum(1 for t in testler if t["sonuc"] == "NOK"),
+        "yapilmadi": sum(1 for t in testler if t["sonuc"] == "Yapılmadı"),
+        "onay_bekleyen": sum(
+            1 for t in testler if t["sonuc"] == "OK" and t["durum"] not in ONAYLI_DURUMLAR
+        ),
+    }
+
+
+def isik(o):
+    if o["toplam"] == 0:
+        return "⚪ Test yok"
+    if o["nok"]:
+        return "🔴 NOK var"
+    if o["yapilmadi"]:
+        return "🟡 Yapılmadı"
+    if o["onay_bekleyen"]:
+        return "🟡 Onay bekliyor"
+    return "🟢 Hazır"
+
+
+def ozet_metni(o):
+    if o["toplam"] == 0:
+        return "Test istenmedi"
+    return f"{o['ok']} OK · {o['nok']} NOK · {o['yapilmadi']} Yapılmadı"
+
+
+def test_nr_metni(testler):
+    """Bir kaynağın testlerini 'T-0001 (VT) 🟢 OK' biçiminde, virgülle ayırarak yazar."""
+    return ", ".join(
+        f"{t['test_no']} ({t['yontem']}) {SONUC_ISARETI[t['sonuc']]}"
+        for t in sorted(testler, key=lambda t: t["test_no"])
+    )
