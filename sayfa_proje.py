@@ -4,17 +4,21 @@ import pandas as pd
 import streamlit as st
 
 from ortak import oku, sb
+from testdurum import isik, ozet, ozet_metni, testleri_yukle
 
 
 def ekran():
     st.header("Projeler")
+    rol = st.session_state["kullanici"]["rol"]
 
-    st.subheader("Yeni proje")
-    with st.form("yeni_proje", clear_on_submit=True):
-        kod = st.text_input("Proje kodu (benzersiz)")
-        ad = st.text_input("Proje adı")
-        musteri = st.text_input("Müşteri")
-        kaydet = st.form_submit_button("Kaydet")
+    kaydet = False
+    if rol in ("muhendis", "vekil"):
+        st.subheader("Yeni proje")
+        with st.form("yeni_proje", clear_on_submit=True):
+            kod = st.text_input("Proje kodu (benzersiz)")
+            ad = st.text_input("Proje adı")
+            musteri = st.text_input("Müşteri")
+            kaydet = st.form_submit_button("Kaydet")
     if kaydet:
         if not kod.strip() or not ad.strip():
             st.error("Proje kodu ve proje adı zorunludur.")
@@ -40,15 +44,28 @@ def ekran():
     if not veri:
         st.info("Henüz proje yok.")
         return
-    df = pd.DataFrame(veri)[
-        ["kod", "ad", "musteri", "faz", "durum", "olusturma_zamani"]
-    ]
-    df.columns = [
-        "Proje kodu",
-        "Proje adı",
-        "Müşteri",
-        "Faz",
-        "Durum",
-        "Oluşturma zamanı",
-    ]
-    st.dataframe(df, hide_index=True)
+
+    try:
+        testler = testleri_yukle([x["id"] for x in veri])
+    except Exception:
+        testler = []
+    proje_testleri = {}
+    for t in testler:
+        proje_testleri.setdefault(t["proje_id"], []).append(t)
+
+    satirlar = []
+    for x in veri:
+        o = ozet(proje_testleri.get(x["id"], []))
+        satirlar.append(
+            {
+                "Proje kodu": x["kod"],
+                "Proje adı": x["ad"],
+                "Müşteri": x["musteri"],
+                "Faz": x["faz"],
+                "Durum": x["durum"],
+                "Devreye alma testleri": isik(o),
+                "Test özeti": ozet_metni(o),
+                "Oluşturma zamanı": x["olusturma_zamani"],
+            }
+        )
+    st.dataframe(pd.DataFrame(satirlar), hide_index=True)
