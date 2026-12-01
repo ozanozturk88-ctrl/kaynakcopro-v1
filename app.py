@@ -6,6 +6,7 @@ import streamlit as st
 st.set_page_config(page_title="KaynakCoPro V1.0 (DEMO)", page_icon="🔧", layout="wide")
 
 import sayfa_birlesim
+import sayfa_genel_bakis
 import sayfa_kullanici
 import sayfa_personel
 import sayfa_proje
@@ -16,6 +17,7 @@ from ortak import ROL_ADI, giris_ekrani, sb
 
 # Menüye yeni sayfa eklemek için buraya bir satır eklenir.
 SAYFALAR = {
+    "Kaynakhaneye Genel Bakış": sayfa_genel_bakis.ekran,
     "Projeler": sayfa_proje.ekran,
     "Proje Kaynak Haritası": sayfa_birlesim.ekran,
     "WPS-PWPS dökümanları": sayfa_prosedur.ekran,
