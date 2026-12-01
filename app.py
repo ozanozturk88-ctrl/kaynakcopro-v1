@@ -10,6 +10,7 @@ import sayfa_kullanici
 import sayfa_personel
 import sayfa_proje
 import sayfa_prosedur
+import sayfa_testler
 import sayfa_wpqr
 from ortak import ROL_ADI, giris_ekrani, sb
 
@@ -20,6 +21,7 @@ SAYFALAR = {
     "WPS-PWPS dökümanları": sayfa_prosedur.ekran,
     "WPQR dökümanları": sayfa_wpqr.ekran,
     "WQT ve Personel dökümanları": sayfa_personel.ekran,
+    "Testler (Tahribatlı-Tahribatsız)": sayfa_testler.ekran,
     "Kullanıcılar": sayfa_kullanici.ekran,
 }
 
