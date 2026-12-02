@@ -28,6 +28,49 @@ SAYFALAR = {
 }
 
 
+# Menü altına yazılan kısa açıklama ve "nasıl kullanılır" taslak talimatı.
+# Talimatlar taslaktır; ileride ayrıntılandırılacak.
+MENU_BILGI = {
+    "Kaynakhaneye Genel Bakış": (
+        "Proje, personel, WPQR ve WPS durumunu tek bakışta görün.",
+        "1. Üstteki sekmelerden konuyu seçin.\n2. Tabloda bir satıra tıklayın, ayrıntısı altında açılır.\n"
+        "3. Işıklar: 🟢 hazır, 🟡 bekliyor, 🔴 sorunlu, ⚪ bilgi yok.",
+    ),
+    "Projeler": (
+        "Projeleri görün, yeni proje ekleyin, test durumunu izleyin.",
+        "1. 'Yeni proje' bölümünden proje ekleyin.\n2. Listede her projenin devreye alma test ışığına bakın.",
+    ),
+    "Proje Kaynak Haritası": (
+        "Projenin kaynaklarını (W1, W2...), WPS/WPQR ve makine bilgilerini yönetin.",
+        "1. Proje seçin.\n2. 'Yeni kaynak ekle' ile kaynak ekleyin.\n3. 'Kaynağı düzenle' ile bilgileri değiştirin.\n"
+        "4. Test Nr yanındaki ışık test sonucunu gösterir.",
+    ),
+    "WPS-PWPS dökümanları": (
+        "pWPS ve WPS kayıtlarını, parametre aralıklarını ve ısı girdisini yönetin.",
+        "1. Gerekirse üstteki bölümden k katsayısını girin (yalnızca mühendis).\n"
+        "2. 'Yeni prosedür' ile kayıt ekleyin; ısı girdisi otomatik hesaplanır.\n3. Dayanak WPQR'ı bağlayın.",
+    ),
+    "WPQR dökümanları": (
+        "WPQR kayıtlarını ve test sonuçlarını yönetin.",
+        "1. 'Yeni WPQR' ile kayıt ekleyin (ısı girdisi elle girilir).\n2. Alttaki bölümden WPQR'a test sonucu ekleyin.",
+    ),
+    "WQT ve Personel dökümanları": (
+        "Personeli ve belge geçerlilik tarihlerini yönetin.",
+        "1. 'Yeni personel' ile kişi ekleyin.\n2. Kişiyi seçip belgesini ekleyin.\n"
+        "3. Geçerlilik durumu belge tarihine göre otomatik görünür.",
+    ),
+    "Testler (Tahribatlı-Tahribatsız)": (
+        "Devreye alma, seri üretim ve yıllık testleri planlayın; sonuçları girin ve onaylayın.",
+        "1. Mühendis: 'Test iste' ile testleri isteyin.\n2. İnspektör: sonucu girin (Tümünü seç ile toplu) ve onaya sunun.\n"
+        "3. Mühendis: 'Onay bekleyen sonuçlar'dan açıklama yazarak onaylayın.",
+    ),
+    "Kullanıcılar": (
+        "Kullanıcıları ve rollerini görüntüleyin.",
+        "Bu sayfa yalnızca görüntüleme içindir; kullanıcı yönetimi sonraki adımda eklenecek.",
+    ),
+}
+
+
 def ana():
     if "kullanici" not in st.session_state:
         giris_ekrani()
@@ -38,7 +81,16 @@ def ana():
         st.markdown(f"**{k['ad_soyad']}**")
         st.caption(ROL_ADI.get(k["rol"], k["rol"]))
         st.caption("TEST/DEMO sürümü")
-        sayfa = st.radio("Sayfa", list(SAYFALAR.keys()))
+        adlar = list(SAYFALAR.keys())
+        try:
+            sayfa = st.radio(
+                "Sayfa", adlar, captions=[MENU_BILGI.get(a, ("", ""))[0] for a in adlar]
+            )
+        except TypeError:
+            sayfa = st.radio("Sayfa", adlar)
+        with st.expander("ℹ️ Bu sayfa nasıl kullanılır?"):
+            st.markdown(MENU_BILGI.get(sayfa, ("", "Kullanım talimatı ileride eklenecek."))[1])
+            st.caption("Kullanım talimatı taslaktır; ileride ayrıntılandırılacak.")
         if st.button("Çıkış"):
             try:
                 sb().auth.sign_out()
