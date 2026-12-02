@@ -56,14 +56,16 @@ def testleri_yukle(proje_idleri=None):
 
 
 def ozet(testler):
+    sonuclu = [t for t in testler if t["sonuc"] in ("OK", "NOK")]
     return {
         "toplam": len(testler),
         "ok": sum(1 for t in testler if t["sonuc"] == "OK"),
         "nok": sum(1 for t in testler if t["sonuc"] == "NOK"),
         "yapilmadi": sum(1 for t in testler if t["sonuc"] == "Yapılmadı"),
-        "onay_bekleyen": sum(
-            1 for t in testler if t["sonuc"] == "OK" and t["durum"] not in ONAYLI_DURUMLAR
-        ),
+        # Sonucu girilmiş ama inspektör henüz onaya sunmamış (Taslak)
+        "onaya_sunulmamis": sum(1 for t in sonuclu if t["durum"] == "Taslak"),
+        # Onaya sunulmuş, mühendis onayını bekliyor (İncelemede)
+        "onay_bekleyen": sum(1 for t in sonuclu if t["durum"] == "İncelemede"),
     }
 
 
@@ -74,6 +76,8 @@ def isik(o):
         return "🔴 NOK var"
     if o["yapilmadi"]:
         return "🟡 Yapılmadı"
+    if o["onaya_sunulmamis"]:
+        return "🟡 Onaya sunulmadı"
     if o["onay_bekleyen"]:
         return "🟡 Onay bekliyor"
     return "🟢 Hazır"
@@ -82,7 +86,12 @@ def isik(o):
 def ozet_metni(o):
     if o["toplam"] == 0:
         return "Test istenmedi"
-    return f"{o['ok']} OK · {o['nok']} NOK · {o['yapilmadi']} Yapılmadı"
+    metin = f"{o['ok']} OK · {o['nok']} NOK · {o['yapilmadi']} Yapılmadı"
+    if o["onaya_sunulmamis"]:
+        metin += f" · {o['onaya_sunulmamis']} onaya sunulmadı"
+    if o["onay_bekleyen"]:
+        metin += f" · {o['onay_bekleyen']} onay bekliyor"
+    return metin
 
 
 def test_nr_metni(testler):
