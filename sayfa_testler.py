@@ -13,7 +13,7 @@ DAYANAK_ADI = {
     "firma_prosedur": "Firma prosedürü",
 }
 SONUC_ISARETI = {"OK": "🟢 OK", "NOK": "🔴 NOK", "Yapılmadı": "🟡 Yapılmadı"}
-SONUC_LISTESI = ["Yapılmadı", "OK", "NOK"]
+SONUC_LISTESI = ["OK", "NOK", "Yapılmadı"]
 
 
 def hata_metni(e):
@@ -45,6 +45,8 @@ def ekran():
         st.info("Önce Projeler sayfasından bir proje ekleyin.")
         return
 
+    bekleyen_paneli(rol, projeler, yontemler, kullanicilar)
+
     sekme1, sekme2, sekme3 = st.tabs(
         [
             "1. Yeni proje devreye alma testleri",
@@ -58,6 +60,70 @@ def ekran():
         seri_plani(projeler, yontemler, rol)
     with sekme3:
         yillik_plan(yontemler, rol)
+
+
+# ------------------------------------------------- bekleyen testler uyarısı
+def bekleyen_paneli(rol, projeler, yontemler, kullanicilar):
+    try:
+        planlar = (
+            sb().table("test_plani").select("*").eq("plan_turu", "devreye_alma").execute().data
+        )
+        if not planlar:
+            return
+        sonuclar = {
+            s["plan_id"]: s
+            for s in sb()
+            .table("test_sonucu")
+            .select("*")
+            .in_("plan_id", [p["id"] for p in planlar])
+            .execute()
+            .data
+        }
+        kaynaklar = {k["id"]: k for k in sb().table("birlesim").select("*").execute().data}
+    except Exception:
+        return
+
+    bekleyen = [p for p in planlar if sonuclar.get(p["id"], {}).get("sonuc") == "Yapılmadı"]
+    onay_bekleyen = [
+        p
+        for p in planlar
+        if sonuclar.get(p["id"], {}).get("sonuc") in ("OK", "NOK")
+        and sonuclar[p["id"]]["durum"] == "İncelemede"
+    ]
+
+    if rol == "inspektor":
+        if not bekleyen:
+            st.success("✅ Yapılmayı bekleyen test yok.")
+        else:
+            st.warning(f"⚠️ Yapılmayı bekleyen {len(bekleyen)} test var.")
+            with st.expander("Bekleyen testleri göster", expanded=True):
+                satirlar = []
+                for p in bekleyen:
+                    s = sonuclar[p["id"]]
+                    k = kaynaklar.get(p["kaynak_id"], {})
+                    satirlar.append(
+                        {
+                            "Proje": projeler.get(p["proje_id"], "?"),
+                            "Kaynak Nr": k.get("kaynak_no", "?"),
+                            "Parça": k.get("parca", ""),
+                            "Yöntem": yontemler.get(p["yontem_id"], "?"),
+                            "Test Nr": s["test_no"],
+                            "Kaynak": "Devreye alma",
+                            "İsteyen": kullanicilar.get(p["olusturan_id"], ""),
+                            "İstenme tarihi": (p["olusturma_zamani"] or "")[:10],
+                            "Dayanak": DAYANAK_ADI.get(p["dayanak"], p["dayanak"]),
+                        }
+                    )
+                st.dataframe(pd.DataFrame(satirlar), hide_index=True)
+                st.caption(
+                    "Yıllık plan ve seri üretim kaynaklı bekleyen testler, seriye devir adımı "
+                    "eklendiğinde burada da görünecek."
+                )
+    else:
+        if onay_bekleyen:
+            st.warning(f"⚠️ Onayınızı bekleyen {len(onay_bekleyen)} test sonucu var.")
+        if bekleyen:
+            st.info(f"{len(bekleyen)} test inspektörün sonucunu bekliyor.")
 
 
 # ------------------------------------------------ 1. devreye alma testleri
@@ -81,6 +147,19 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
             .execute()
             .data
         )
+
+    def sonuclari_oku(planlar):
+        if not planlar:
+            return {}
+        return {
+            s["plan_id"]: s
+            for s in sb()
+            .table("test_sonucu")
+            .select("*")
+            .in_("plan_id", [p["id"] for p in planlar])
+            .execute()
+            .data
+        }
 
     try:
         kaynaklar = sorted(
@@ -146,156 +225,172 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
     # ---------------------------------------------------- güncel durum
     try:
         planlar = planlari_oku()
-        sonuclar = {}
-        if planlar:
-            sonuclar = {
-                s["plan_id"]: s
-                for s in sb()
-                .table("test_sonucu")
-                .select("*")
-                .in_("plan_id", [p["id"] for p in planlar])
-                .execute()
-                .data
-            }
+        sonuclar = sonuclari_oku(planlar)
     except Exception:
         st.error("Test sonuçları okunamadı. Tablo izinlerini kontrol edin.")
         return
 
-    # ---------------------------------------------------- sonuç gir
+    def test_etiketi(p):
+        s = sonuclar[p["id"]]
+        return (
+            f"{s['test_no']} — {kaynak_numaralari.get(p['kaynak_id'], '?')} — "
+            f"{yontemler.get(p['yontem_id'], '?')} — {SONUC_ISARETI[s['sonuc']]}"
+        )
+
+    # ---------------------------------------------------- sonuç gir (inspektör)
     if rol == "inspektor":
-        with st.expander("Sonuç gir (inspektör)"):
+        with st.expander("Sonuç gir (inspektör)", expanded=True):
             acik = [p for p in planlar if sonuclar.get(p["id"], {}).get("durum") == "Taslak"]
             if not acik:
                 st.info("Sonuç girilecek (Taslak durumunda) test yok.")
             else:
-                etiket = {}
-                for p in acik:
-                    s = sonuclar[p["id"]]
-                    etiket[s["id"]] = (
-                        f"{s['test_no']} — {kaynak_numaralari.get(p['kaynak_id'], '?')} — "
-                        f"{yontemler.get(p['yontem_id'], '?')}"
-                    )
-                sid = st.selectbox(
-                    "Test seçin",
+                etiket = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in acik}
+                st.markdown("**1) Testleri seçin ve sonucu girin**")
+                tumu = st.checkbox("Tümünü seç", key=f"t_tumu_{pid}")
+                secilen = st.multiselect(
+                    "Testler",
                     list(etiket.keys()),
+                    default=list(etiket.keys()) if tumu else [],
                     format_func=lambda i: etiket[i],
-                    key="t_sonuc_sec",
+                    key=f"t_coklu_{pid}_{int(tumu)}",
                 )
-                cur = next(s for s in sonuclar.values() if s["id"] == sid)
-                with st.form(f"sonuc_{sid}"):
-                    sonuc = st.selectbox(
-                        "Sonuç",
-                        SONUC_LISTESI,
-                        index=SONUC_LISTESI.index(cur["sonuc"]),
-                        key=f"t_sonuc_{sid}",
-                    )
-                    tarih = st.date_input(
-                        "Test tarihi",
-                        value=date.fromisoformat(cur["tarih"]) if cur["tarih"] else None,
-                        format="DD.MM.YYYY",
-                        key=f"t_tarih_{sid}",
-                    )
-                    not_metni = st.text_area("Not", value=cur["not_metni"] or "", key=f"t_not_{sid}")
-                    kaydet = st.form_submit_button("Sonucu kaydet")
+                with st.form(f"toplu_sonuc_{pid}"):
+                    sonuc = st.selectbox("Sonuç (seçili tüm testlere uygulanır)", SONUC_LISTESI)
+                    tarih = st.date_input("Test tarihi", value=None, format="DD.MM.YYYY")
+                    not_metni = st.text_area("İnspektör notu (boş bırakırsanız mevcut not korunur)")
+                    kaydet = st.form_submit_button("Seçili testlere uygula")
                 if kaydet:
-                    if sonuc != "Yapılmadı" and tarih is None:
+                    if not secilen:
+                        st.error("En az bir test seçin.")
+                    elif sonuc != "Yapılmadı" and tarih is None:
                         st.error("OK veya NOK için test tarihi girin.")
                     else:
+                        degisiklik = {
+                            "sonuc": sonuc,
+                            "tarih": tarih.isoformat() if tarih else None,
+                        }
+                        if not_metni.strip():
+                            degisiklik["not_metni"] = not_metni.strip()
                         try:
-                            sb().table("test_sonucu").update(
-                                {
-                                    "sonuc": sonuc,
-                                    "tarih": tarih.isoformat() if tarih else None,
-                                    "not_metni": not_metni.strip() or None,
-                                }
-                            ).eq("id", sid).execute()
-                            st.success("Sonuç kaydedildi. Onaya sunmak için aşağıdaki düğmeyi kullanın.")
+                            sb().table("test_sonucu").update(degisiklik).in_("id", secilen).execute()
+                            st.success(f"{len(secilen)} teste sonuç uygulandı: {sonuc}")
                         except Exception as e:
                             st.error(f"Kaydedilemedi: {hata_metni(e)}")
-                with st.form(f"sun_{sid}"):
-                    gerekce = st.text_input(
-                        "Gerekçe / not", value="Sonuç onaya sunuldu", key=f"t_sun_{sid}"
+
+                st.markdown("**2) Sonucu girilmiş testleri onaya sunun**")
+                hazir = [
+                    p
+                    for p in acik
+                    if sonuclar[p["id"]]["sonuc"] != "Yapılmadı"
+                ]
+                if not hazir:
+                    st.info("Onaya sunulabilecek (sonucu OK veya NOK girilmiş) test yok.")
+                else:
+                    etiket2 = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in hazir}
+                    tumu2 = st.checkbox("Tümünü seç", key=f"t_tumu2_{pid}")
+                    secilen2 = st.multiselect(
+                        "Onaya sunulacak testler",
+                        list(etiket2.keys()),
+                        default=list(etiket2.keys()) if tumu2 else [],
+                        format_func=lambda i: etiket2[i],
+                        key=f"t_coklu2_{pid}_{int(tumu2)}",
                     )
-                    sun = st.form_submit_button("Onaya sun")
-                if sun:
-                    try:
-                        sb().rpc(
-                            "durum_gecis",
-                            {
-                                "p_tablo": "test_sonucu",
-                                "p_id": sid,
-                                "p_yeni": "İncelemede",
-                                "p_gerekce": gerekce,
-                            },
-                        ).execute()
-                        st.success("Sonuç onaya sunuldu.")
-                    except Exception as e:
-                        st.error(hata_metni(e))
+                    with st.form(f"toplu_sun_{pid}"):
+                        gerekce = st.text_input("Gerekçe / not", value="Sonuç onaya sunuldu")
+                        sun = st.form_submit_button("Seçilenleri onaya sun")
+                    if sun:
+                        if not secilen2:
+                            st.error("En az bir test seçin.")
+                        else:
+                            basarili, hatalar = 0, []
+                            for sid in secilen2:
+                                try:
+                                    sb().rpc(
+                                        "durum_gecis",
+                                        {
+                                            "p_tablo": "test_sonucu",
+                                            "p_id": sid,
+                                            "p_yeni": "İncelemede",
+                                            "p_gerekce": gerekce,
+                                        },
+                                    ).execute()
+                                    basarili += 1
+                                except Exception as e:
+                                    hatalar.append(f"{etiket2[sid]}: {hata_metni(e)}")
+                            if basarili:
+                                st.success(f"{basarili} sonuç onaya sunuldu.")
+                            for h in hatalar:
+                                st.error(h)
                 st.caption(
                     "VT ve makro rapor formları (Excel formatına göre) bu bölüme ayrıca eklenecek."
                 )
 
-    # ---------------------------------------------------------- onay
+    # ---------------------------------------------------------- onay (mühendis / vekil)
     if rol in ("muhendis", "vekil"):
-        with st.expander("Onay bekleyen sonuçlar"):
+        with st.expander("Onay bekleyen sonuçlar", expanded=True):
             bekleyen = [p for p in planlar if sonuclar.get(p["id"], {}).get("durum") == "İncelemede"]
             if not bekleyen:
                 st.info("Onay bekleyen sonuç yok.")
             else:
-                etiket = {}
-                for p in bekleyen:
-                    s = sonuclar[p["id"]]
-                    etiket[s["id"]] = (
-                        f"{s['test_no']} — {kaynak_numaralari.get(p['kaynak_id'], '?')} — "
-                        f"{yontemler.get(p['yontem_id'], '?')} — {SONUC_ISARETI[s['sonuc']]}"
-                    )
-                aid = st.selectbox(
-                    "Sonuç seçin",
+                etiket = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in bekleyen}
+                tumu = st.checkbox("Tümünü seç", key=f"o_tumu_{pid}")
+                secilen = st.multiselect(
+                    "Onaylanacak sonuçlar",
                     list(etiket.keys()),
+                    default=list(etiket.keys()) if tumu else [],
                     format_func=lambda i: etiket[i],
-                    key="t_onay_sec",
+                    key=f"o_coklu_{pid}_{int(tumu)}",
                 )
-                cur = next(s for s in sonuclar.values() if s["id"] == aid)
-                st.write(
-                    f"Sonuç: **{SONUC_ISARETI[cur['sonuc']]}**, tarih: {cur['tarih']}, "
-                    f"not: {cur['not_metni'] or '-'}"
-                )
-                with st.form(f"onay_{aid}"):
-                    gerekce = st.text_input("Gerekçe (zorunlu)", key=f"t_onay_g_{aid}")
-                    onayla = st.form_submit_button("Onayla")
+                if secilen:
+                    ozet_satirlari = []
+                    for p in bekleyen:
+                        s = sonuclar[p["id"]]
+                        if s["id"] in secilen:
+                            ozet_satirlari.append(
+                                {
+                                    "Test Nr": s["test_no"],
+                                    "Sonuç": SONUC_ISARETI[s["sonuc"]],
+                                    "Tarih": s["tarih"],
+                                    "İnspektör notu": s["not_metni"] or "",
+                                }
+                            )
+                    st.dataframe(pd.DataFrame(ozet_satirlari), hide_index=True)
+                with st.form(f"onay_toplu_{pid}"):
+                    gerekce = st.text_input("Mühendis açıklaması / gerekçe (zorunlu)")
+                    onayla = st.form_submit_button("Seçilenleri onayla")
                 if onayla:
-                    try:
-                        sb().rpc(
-                            "durum_gecis",
-                            {
-                                "p_tablo": "test_sonucu",
-                                "p_id": aid,
-                                "p_yeni": "Onaylandı",
-                                "p_gerekce": gerekce,
-                            },
-                        ).execute()
-                        st.success("Sonuç onaylandı.")
-                    except Exception as e:
-                        st.error(hata_metni(e))
+                    if not secilen:
+                        st.error("En az bir sonuç seçin.")
+                    else:
+                        basarili, hatalar = 0, []
+                        for sid in secilen:
+                            try:
+                                sb().rpc(
+                                    "durum_gecis",
+                                    {
+                                        "p_tablo": "test_sonucu",
+                                        "p_id": sid,
+                                        "p_yeni": "Onaylandı",
+                                        "p_gerekce": gerekce,
+                                    },
+                                ).execute()
+                                basarili += 1
+                            except Exception as e:
+                                hatalar.append(f"{etiket[sid]}: {hata_metni(e)}")
+                        if basarili:
+                            st.success(f"{basarili} sonuç onaylandı.")
+                        for h in hatalar:
+                            st.error(h)
                 st.caption(
                     "Onay, sonucun kaydedildiği şekliyle kabul edildiği anlamına gelir. "
-                    "NOK bir sonuç onaylansa da NOK kalır."
+                    "NOK bir sonuç onaylansa da NOK kalır. Yazdığınız açıklama sonuç tablosunda "
+                    "'Mühendis açıklaması' olarak görünür."
                 )
 
     # ---------------------------------------------------------- özet ve liste
     try:
         planlar = planlari_oku()
-        sonuclar = {}
-        if planlar:
-            sonuclar = {
-                s["plan_id"]: s
-                for s in sb()
-                .table("test_sonucu")
-                .select("*")
-                .in_("plan_id", [p["id"] for p in planlar])
-                .execute()
-                .data
-            }
+        sonuclar = sonuclari_oku(planlar)
     except Exception:
         st.error("Test sonuçları okunamadı.")
         return
@@ -329,7 +424,13 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
         st.success("🟢 Tüm devreye alma testleri OK ve onaylı: proje seriye devredilebilir.")
 
     satirlar = []
-    for p in sorted(planlar, key=lambda p: (sira_anahtari({"kaynak_no": kaynak_numaralari.get(p["kaynak_id"], "")}), p["id"])):
+    for p in sorted(
+        planlar,
+        key=lambda p: (
+            sira_anahtari({"kaynak_no": kaynak_numaralari.get(p["kaynak_id"], "")}),
+            p["id"],
+        ),
+    ):
         s = sonuclar[p["id"]]
         satirlar.append(
             {
@@ -341,8 +442,9 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                 "Sonuç": SONUC_ISARETI[s["sonuc"]],
                 "Tarih": s["tarih"],
                 "İnspektör": kullanicilar.get(s["inspektor_id"], ""),
+                "İnspektör notu": s["not_metni"] or "",
+                "Mühendis açıklaması": s.get("muhendis_aciklamasi") or "",
                 "Onay durumu": s["durum"],
-                "Not": s["not_metni"] or "",
             }
         )
     st.dataframe(pd.DataFrame(satirlar), hide_index=True)
