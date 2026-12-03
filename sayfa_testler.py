@@ -5,7 +5,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from ortak import harita, sb
+from ortak import harita, oku, sb
 
 DAYANAK_ADI = {
     "standart": "Standart",
@@ -14,7 +14,13 @@ DAYANAK_ADI = {
 }
 SONUC_ISARETI = {"OK": "🟢 OK", "NOK": "🔴 NOK", "Yapılmadı": "🟡 Yapılmadı"}
 SONUC_LISTESI = ["OK", "NOK", "Yapılmadı"]
-SIKLIK_SECENEKLERI = ["Belirlenmedi", "%100", "Vardiya başında 1 parça", "Vardiyada 3 parça"]
+TUM_FREKANSLAR = [
+    "%100",
+    "Vardiya başında 1 parça",
+    "Vardiyada 1 parça",
+    "Vardiyada 3 parça",
+    "Yılda 1 kez",
+]
 
 
 def hata_metni(e):
@@ -78,6 +84,9 @@ def ekran():
         projeler = harita("proje", lambda s: f"{s['kod']} — {s['ad']}")
         yontemler = harita("test_yontemi", lambda s: s["kod"])
         kullanicilar = harita("kullanici", lambda s: s["ad_soyad"])
+        yontem_frekanslari = {
+            y["id"]: (y.get("frekans_secenekleri") or TUM_FREKANSLAR) for y in oku("test_yontemi")
+        }
     except Exception:
         st.error("Veriler okunamadı. Tablo izinlerini kontrol edin.")
         return
@@ -95,7 +104,7 @@ def ekran():
         ]
     )
     with sekme1:
-        devreye_alma(projeler, yontemler, kullanicilar, rol)
+        devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol)
     with sekme2:
         seri_plani(projeler, yontemler, rol)
     with sekme3:
@@ -178,7 +187,7 @@ def bekleyen_paneli(rol, projeler, yontemler, kullanicilar):
 
 
 # ------------------------------------------------ 1. devreye alma testleri
-def devreye_alma(projeler, yontemler, kullanicilar, rol):
+def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
     pid = st.selectbox(
         "Proje seçin",
         list(projeler.keys()),
@@ -230,28 +239,45 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
         if not kaynaklar:
             st.info("Bu projede henüz kaynak yok. Önce Proje Kaynak Haritası'ndan kaynak ekleyin.")
         else:
-            with st.form("test_iste", clear_on_submit=True):
-                sec_kaynaklar = st.multiselect(
-                    "Kaynaklar", list(kaynak_adlari.keys()), format_func=lambda i: kaynak_adlari[i]
+            sec_kaynaklar = st.multiselect(
+                "Kaynaklar",
+                list(kaynak_adlari.keys()),
+                format_func=lambda i: kaynak_adlari[i],
+                key=f"ti_kaynak_{pid}",
+            )
+            sec_yontemler = st.multiselect(
+                "Test yöntemleri",
+                list(yontemler.keys()),
+                format_func=lambda i: yontemler[i],
+                key=f"ti_yontem_{pid}",
+            )
+            with st.form(f"test_iste_{pid}"):
+                st.caption(
+                    "Seçilen her test devreye alma testi olarak istenir. Aşağıda her yöntem için, "
+                    "ek olarak seri üretimdeki frekansı ayrı seçebilirsiniz (isteğe bağlı). "
+                    "%100 seçilen test seri üretim test planına otomatik eklenir."
                 )
-                sec_yontemler = st.multiselect(
-                    "Test yöntemleri", list(yontemler.keys()), format_func=lambda i: yontemler[i]
-                )
+                frekanslar = {}
+                for y in sec_yontemler:
+                    secenekler = ["Belirlenmedi"] + list(yontem_frekanslari.get(y, TUM_FREKANSLAR))
+                    frekanslar[y] = st.selectbox(
+                        f"{yontemler[y]} frekansı", secenekler, key=f"ti_fr_{pid}_{y}"
+                    )
                 dayanak = st.selectbox(
                     "Dayanak", list(DAYANAK_ADI.keys()), format_func=lambda x: DAYANAK_ADI[x]
                 )
                 dayanak_notu = st.text_input("Dayanak notu (belge adı, madde vb.)")
-                siklik_secimi = st.selectbox(
-                    "Seri üretimde frekans (%100 seçilirse seri üretim test planına otomatik eklenir)",
-                    SIKLIK_SECENEKLERI,
-                )
                 istek = st.form_submit_button("Testleri iste")
     if istek:
         if not sec_kaynaklar or not sec_yontemler:
             with mesaj:
                 st.error("En az bir kaynak ve bir test yöntemi seçin.")
         else:
-            var_olan = {(p["kaynak_id"], p["yontem_id"]) for p in planlar}
+
+            def frekans_degeri(y):
+                return None if frekanslar[y] == "Belirlenmedi" else frekanslar[y]
+
+            var_olan = {(p["kaynak_id"], p["yontem_id"]): p for p in planlar}
             yeni = [
                 {
                     "plan_turu": "devreye_alma",
@@ -260,7 +286,7 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                     "yontem_id": y,
                     "dayanak": dayanak,
                     "dayanak_notu": dayanak_notu.strip() or None,
-                    "siklik": None if siklik_secimi == "Belirlenmedi" else siklik_secimi,
+                    "siklik": frekans_degeri(y),
                 }
                 for k in sec_kaynaklar
                 for y in sec_yontemler
@@ -270,21 +296,32 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
             try:
                 if yeni:
                     sb().table("test_plani").insert(yeni).execute()
-                seri_eklenen = 0
-                if siklik_secimi == "%100":
-                    seri_eklenen = seri_plana_ekle(
-                        pid,
-                        [
-                            (k, y, dayanak, dayanak_notu.strip() or None)
-                            for k in sec_kaynaklar
-                            for y in sec_yontemler
-                        ],
-                    )
+                guncellenen = 0
+                for (k, y), p in var_olan.items():
+                    if (
+                        k in sec_kaynaklar
+                        and y in sec_yontemler
+                        and frekans_degeri(y)
+                        and p["siklik"] != frekans_degeri(y)
+                    ):
+                        sb().table("test_plani").update({"siklik": frekans_degeri(y)}).eq(
+                            "id", p["id"]
+                        ).execute()
+                        guncellenen += 1
+                seri_ciftleri = [
+                    (k, y, dayanak, dayanak_notu.strip() or None)
+                    for k in sec_kaynaklar
+                    for y in sec_yontemler
+                    if frekanslar[y] == "%100"
+                ]
+                seri_eklenen = seri_plana_ekle(pid, seri_ciftleri) if seri_ciftleri else 0
                 with mesaj:
                     st.success(f"{len(yeni)} test istendi (durum: Yapılmadı).")
                     if atlanan:
                         st.info(f"{atlanan} test zaten istenmiş olduğu için atlandı.")
-                    if siklik_secimi == "%100":
+                    if guncellenen:
+                        st.info(f"{guncellenen} mevcut testin frekansı güncellendi.")
+                    if seri_ciftleri:
                         st.info(f"{seri_eklenen} kaynak/test seri üretim test planına eklendi (%100).")
             except Exception as e:
                 with mesaj:
@@ -457,7 +494,7 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
 
     # ---------------------------------------------------------- frekans işaretle
     if planlar and rol in ("muhendis", "vekil", "inspektor"):
-        with st.expander("Seri üretim frekansı işaretle (mühendis / inspektör)"):
+        with st.expander("Test frekansı işaretle (mühendis / inspektör)"):
             etiket_f = {
                 p["id"]: (
                     f"{sonuclar[p['id']]['test_no']} — {kaynak_numaralari.get(p['kaynak_id'], '?')} — "
@@ -473,9 +510,22 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                 format_func=lambda i: etiket_f[i],
                 key=f"f_coklu_{pid}_{int(tumu_f)}",
             )
-            with st.form(f"frekans_{pid}"):
-                frekans = st.selectbox("Seri üretimde frekans", SIKLIK_SECENEKLERI[1:])
-                isaretle = st.form_submit_button("Frekansı işaretle")
+            secili = [p for p in planlar if p["id"] in sec_f]
+            ortak = None
+            for p in secili:
+                izin = set(yontem_frekanslari.get(p["yontem_id"], TUM_FREKANSLAR))
+                ortak = izin if ortak is None else ortak & izin
+            secenekler = [f for f in TUM_FREKANSLAR if ortak is None or f in ortak]
+            isaretle = False
+            if secili and not secenekler:
+                st.warning(
+                    "Seçili testlerin ortak bir frekans seçeneği yok. "
+                    "Farklı yöntemleri ayrı ayrı işaretleyin."
+                )
+            else:
+                with st.form(f"frekans_{pid}"):
+                    frekans = st.selectbox("Frekans", secenekler)
+                    isaretle = st.form_submit_button("Frekansı işaretle")
             if isaretle:
                 if not sec_f:
                     st.error("En az bir test seçin.")
@@ -484,7 +534,6 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                         sb().table("test_plani").update({"siklik": frekans}).in_("id", sec_f).execute()
                         mesaj_f = f"{len(sec_f)} teste frekans işaretlendi: {frekans}."
                         if frekans == "%100":
-                            secili = [p for p in planlar if p["id"] in sec_f]
                             eklenen = seri_plana_ekle(
                                 pid,
                                 [
@@ -498,7 +547,7 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                         st.error(f"İşaretlenemedi: {hata_metni(e)}")
             st.caption(
                 "%100 seçilen her kaynak ve test, 'Seri üretim test planı' sekmesine otomatik eklenir. "
-                "Diğer frekanslar yalnızca bu testin kaydında tutulur."
+                "Diğer frekanslar şimdilik yalnızca bu testin kaydında tutulur."
             )
 
     # ---------------------------------------------------------- özet ve liste
@@ -563,7 +612,7 @@ def devreye_alma(projeler, yontemler, kullanicilar, rol):
                 "Yöntem": yontemler.get(p["yontem_id"], "?"),
                 "Dayanak": DAYANAK_ADI.get(p["dayanak"], p["dayanak"]),
                 "Dayanak notu": p["dayanak_notu"] or "",
-                "Seri frekansı": p["siklik"] or "",
+                "Frekans": p["siklik"] or "",
                 "Test Nr": s["test_no"],
                 "Sonuç": SONUC_ISARETI[s["sonuc"]],
                 "Tarih": s["tarih"],
