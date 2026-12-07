@@ -13,6 +13,7 @@ import sayfa_proje
 import sayfa_prosedur
 import sayfa_testler
 import sayfa_wpqr
+import sayfa_yedek
 from ortak import ROL_ADI, giris_ekrani, sb
 
 # Menüye yeni sayfa eklemek için buraya bir satır eklenir.
@@ -25,6 +26,7 @@ SAYFALAR = {
     "WQT ve Personel dökümanları": sayfa_personel.ekran,
     "Testler (Tahribatlı-Tahribatsız)": sayfa_testler.ekran,
     "Kullanıcılar": sayfa_kullanici.ekran,
+    "Yedek Al": sayfa_yedek.ekran,
 }
 
 
@@ -67,6 +69,11 @@ MENU_BILGI = {
     "Kullanıcılar": (
         "Kullanıcıları ve rollerini görüntüleyin.",
         "Bu sayfa yalnızca görüntüleme içindir; kullanıcı yönetimi sonraki adımda eklenecek.",
+    ),
+    "Yedek Al": (
+        "Tüm verileri ZIP dosyası olarak indirin (yalnızca kaynak mühendisi).",
+        "1. 'Yedeği hazırla' düğmesine basın.\n2. Tablo özetini kontrol edin.\n"
+        "3. 'Yedeği indir (ZIP)' ile dosyayı güvenli bir yere kaydedin.",
     ),
 }
 
