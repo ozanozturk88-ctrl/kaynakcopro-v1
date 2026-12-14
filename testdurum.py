@@ -66,6 +66,8 @@ def ozet(testler):
         "onaya_sunulmamis": sum(1 for t in sonuclu if t["durum"] == "Taslak"),
         # Onaya sunulmuş, mühendis onayını bekliyor (İncelemede)
         "onay_bekleyen": sum(1 for t in sonuclu if t["durum"] == "İncelemede"),
+        # Mühendis reddetti, inspektör düzeltecek (Reddedildi)
+        "reddedilen": sum(1 for t in testler if t["durum"] == "Reddedildi"),
     }
 
 
@@ -74,6 +76,8 @@ def isik(o):
         return "⚪ Test yok"
     if o["nok"]:
         return "🔴 NOK var"
+    if o["reddedilen"]:
+        return "🟠 Reddedildi"
     if o["yapilmadi"]:
         return "🟡 Yapılmadı"
     if o["onaya_sunulmamis"]:
@@ -91,6 +95,8 @@ def ozet_metni(o):
         metin += f" · {o['onaya_sunulmamis']} onaya sunulmadı"
     if o["onay_bekleyen"]:
         metin += f" · {o['onay_bekleyen']} onay bekliyor"
+    if o["reddedilen"]:
+        metin += f" · {o['reddedilen']} reddedildi"
     return metin
 
 
