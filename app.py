@@ -64,7 +64,8 @@ MENU_BILGI = {
     "Testler (Tahribatlı-Tahribatsız)": (
         "Devreye alma, seri üretim ve yıllık testleri planlayın; sonuçları girin ve onaylayın.",
         "1. Mühendis: 'Test iste' ile testleri isteyin.\n2. İnspektör: sonucu girin (Tümünü seç ile toplu) ve onaya sunun.\n"
-        "3. Mühendis: 'Onay bekleyen sonuçlar'dan açıklama yazarak onaylayın.",
+        "3. Mühendis: 'Onay bekleyen sonuçlar'dan açıklama yazarak onaylayın ya da reddedin.\n"
+        "4. İnspektör: reddedilenleri '4. Reddedilenler' sekmesinde düzeltip yeniden sunar.",
     ),
     "Kullanıcılar": (
         "Kullanıcıları ve rollerini görüntüleyin.",
@@ -78,17 +79,33 @@ MENU_BILGI = {
 }
 
 
+def menuler(rol):
+    """Her rolün göreceği menüler. Menüyü gizlemek kullanım kolaylığıdır; gerçek erişim
+    kısıtı veritabanı izinleriyle ayrıca yazılır."""
+    if rol == "muhendis":
+        return list(SAYFALAR.keys())
+    if rol == "vekil":
+        return [a for a in SAYFALAR if a != "Yedek Al"]
+    if rol == "inspektor":
+        return ["Testler (Tahribatlı-Tahribatsız)", "Proje Kaynak Haritası"]
+    # İleride: "uretim" rolü yalnızca onaylı WPS ve makine job numaralarını görecek.
+    return []
+
+
 def ana():
     if "kullanici" not in st.session_state:
         giris_ekrani()
         return
 
     k = st.session_state["kullanici"]
+    adlar = menuler(k["rol"])
+    if not adlar:
+        st.warning("Bu rol için tanımlı bir menü yok. Kaynak mühendisine başvurun.")
+        return
     with st.sidebar:
         st.markdown(f"**{k['ad_soyad']}**")
         st.caption(ROL_ADI.get(k["rol"], k["rol"]))
         st.caption("TEST/DEMO sürümü")
-        adlar = list(SAYFALAR.keys())
         try:
             sayfa = st.radio(
                 "Sayfa", adlar, captions=[MENU_BILGI.get(a, ("", ""))[0] for a in adlar]
