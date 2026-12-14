@@ -96,11 +96,12 @@ def ekran():
 
     bekleyen_paneli(rol, projeler, yontemler, kullanicilar)
 
-    sekme1, sekme2, sekme3 = st.tabs(
+    sekme1, sekme2, sekme3, sekme4 = st.tabs(
         [
             "1. Yeni proje devreye alma testleri",
             "2. Seri üretim test planı",
             "3. Yıllık kaynak test planı",
+            "4. Reddedilenler",
         ]
     )
     with sekme1:
@@ -109,6 +110,8 @@ def ekran():
         seri_plani(projeler, yontemler, rol)
     with sekme3:
         yillik_plan(yontemler, rol)
+    with sekme4:
+        reddedilenler(projeler, yontemler, kullanicilar, rol)
 
 
 # ------------------------------------------------- bekleyen testler uyarısı
@@ -140,8 +143,14 @@ def bekleyen_paneli(rol, projeler, yontemler, kullanicilar):
     onay_bekleyen = [
         p for p in planlar if sonucu_var(p) and sonuclar[p["id"]]["durum"] == "İncelemede"
     ]
+    reddedilen = [p for p in planlar if sonuclar.get(p["id"], {}).get("durum") == "Reddedildi"]
 
     if rol == "inspektor":
+        if reddedilen:
+            st.error(
+                f"🟠 {len(reddedilen)} test sonucu mühendis tarafından reddedildi. "
+                "'4. Reddedilenler' sekmesinde gerekçeyi okuyup düzeltin ve yeniden onaya sunun."
+            )
         if not bekleyen:
             st.success("✅ Yapılmayı bekleyen test yok.")
         else:
@@ -175,6 +184,8 @@ def bekleyen_paneli(rol, projeler, yontemler, kullanicilar):
                 "'Sonuç gir' bölümünün 2. adımından onaya sunun; mühendis ancak onaya sunulanları görür."
             )
     else:
+        if reddedilen:
+            st.info(f"{len(reddedilen)} reddedilen sonuç inspektörün düzeltmesini bekliyor.")
         if onay_bekleyen:
             st.warning(f"⚠️ Onayınızı bekleyen {len(onay_bekleyen)} test sonucu var.")
         if sunulmamis:
@@ -337,17 +348,24 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
 
     def test_etiketi(p):
         s = sonuclar[p["id"]]
-        return (
+        etiket = (
             f"{s['test_no']} — {kaynak_numaralari.get(p['kaynak_id'], '?')} — "
             f"{yontemler.get(p['yontem_id'], '?')} — {SONUC_ISARETI[s['sonuc']]}"
         )
+        if s["durum"] == "Reddedildi":
+            etiket += " — 🟠 reddedildi"
+        return etiket
 
     # ---------------------------------------------------- sonuç gir (inspektör)
     if rol == "inspektor":
         with st.expander("Sonuç gir (inspektör)", expanded=True):
-            acik = [p for p in planlar if sonuclar.get(p["id"], {}).get("durum") == "Taslak"]
+            acik = [
+                p
+                for p in planlar
+                if sonuclar.get(p["id"], {}).get("durum") in ("Taslak", "Reddedildi")
+            ]
             if not acik:
-                st.info("Sonuç girilecek (Taslak durumunda) test yok.")
+                st.info("Sonuç girilecek (Taslak ya da reddedilmiş) test yok.")
             else:
                 etiket = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in acik}
                 st.markdown("**1) Testleri seçin ve sonucu girin**")
@@ -461,12 +479,15 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                             )
                     st.dataframe(pd.DataFrame(ozet_satirlari), hide_index=True)
                 with st.form(f"onay_toplu_{pid}"):
-                    gerekce = st.text_input("Mühendis açıklaması / gerekçe (zorunlu)")
-                    onayla = st.form_submit_button("Seçilenleri onayla")
-                if onayla:
+                    gerekce = st.text_input("Mühendis açıklaması / gerekçe (onay ve red için zorunlu)")
+                    k1, k2 = st.columns(2)
+                    onayla = k1.form_submit_button("Seçilenleri onayla")
+                    reddet = k2.form_submit_button("Seçilenleri reddet")
+                if onayla or reddet:
                     if not secilen:
                         st.error("En az bir sonuç seçin.")
                     else:
+                        yeni_durum = "Onaylandı" if onayla else "Reddedildi"
                         basarili, hatalar = 0, []
                         for sid in secilen:
                             try:
@@ -475,7 +496,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                                     {
                                         "p_tablo": "test_sonucu",
                                         "p_id": sid,
-                                        "p_yeni": "Onaylandı",
+                                        "p_yeni": yeni_durum,
                                         "p_gerekce": gerekce,
                                     },
                                 ).execute()
@@ -483,13 +504,18 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                             except Exception as e:
                                 hatalar.append(f"{etiket[sid]}: {hata_metni(e)}")
                         if basarili:
-                            st.success(f"{basarili} sonuç onaylandı.")
+                            if onayla:
+                                st.success(f"{basarili} sonuç onaylandı.")
+                            else:
+                                st.success(
+                                    f"{basarili} sonuç reddedildi ve gerekçesiyle inspektöre geri gönderildi."
+                                )
                         for h in hatalar:
                             st.error(h)
                 st.caption(
                     "Onay, sonucun kaydedildiği şekliyle kabul edildiği anlamına gelir. "
-                    "NOK bir sonuç onaylansa da NOK kalır. Yazdığınız açıklama sonuç tablosunda "
-                    "'Mühendis açıklaması' olarak görünür."
+                    "NOK bir sonuç onaylansa da NOK kalır. Reddedilen sonuç, yazdığınız gerekçeyle "
+                    "inspektöre döner. Açıklama sonuç tablosunda 'Mühendis açıklaması' olarak görünür."
                 )
 
     # ---------------------------------------------------------- frekans işaretle
@@ -577,15 +603,19 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
         if sonuclar[p["id"]]["sonuc"] in ("OK", "NOK")
         and sonuclar[p["id"]]["durum"] == "İncelemede"
     )
-    c1, c2, c3, c4, c5 = st.columns(5)
+    reddedilen = sum(1 for p in planlar if sonuclar[p["id"]]["durum"] == "Reddedildi")
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
     c1.metric("OK", ok)
     c2.metric("NOK", nok)
     c3.metric("Yapılmadı (beklemede)", yapilmadi)
     c4.metric("Onaya sunulmadı", sunulmamis)
     c5.metric("Mühendis onayı bekleyen", onay_bekleyen)
+    c6.metric("Reddedildi", reddedilen)
 
     if nok:
         st.error(f"🔴 {nok} test NOK. Proje seriye devredilemez.")
+    elif reddedilen:
+        st.warning(f"🟠 {reddedilen} sonuç reddedildi, inspektör düzeltecek.")
     elif yapilmadi:
         st.warning(f"🟡 {yapilmadi} test henüz yapılmadı (beklemede).")
     elif sunulmamis:
@@ -623,6 +653,129 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
             }
         )
     st.dataframe(pd.DataFrame(satirlar), hide_index=True)
+
+
+# ------------------------------------------------------ 4. reddedilenler
+def reddedilenler(projeler, yontemler, kullanicilar, rol):
+    st.subheader("Reddedilen test sonuçları")
+    st.caption(
+        "Mühendis tarafından gerekçesiyle reddedilen sonuçlar. İnspektör gerekçeyi okur, "
+        "sonucu düzeltir ve yeniden onaya sunar."
+    )
+    try:
+        sonuclar = sb().table("test_sonucu").select("*").eq("durum", "Reddedildi").execute().data
+        if not sonuclar:
+            st.success("✅ Reddedilen test yok.")
+            return
+        planlar = {
+            p["id"]: p
+            for p in sb()
+            .table("test_plani")
+            .select("*")
+            .in_("id", [s["plan_id"] for s in sonuclar])
+            .execute()
+            .data
+        }
+        kaynaklar = {k["id"]: k for k in sb().table("birlesim").select("*").execute().data}
+    except Exception:
+        st.error("Reddedilen testler okunamadı. Tablo izinlerini kontrol edin.")
+        return
+
+    def kaynak_metni(p):
+        return kaynaklar.get(p["kaynak_id"], {}).get("kaynak_no", "?")
+
+    satirlar = []
+    etiket = {}
+    for s in sorted(sonuclar, key=lambda s: s["test_no"]):
+        p = planlar.get(s["plan_id"], {})
+        proje = projeler.get(p.get("proje_id"), "?")
+        satirlar.append(
+            {
+                "Proje": proje,
+                "Kaynak Nr": kaynak_metni(p),
+                "Parça": kaynaklar.get(p.get("kaynak_id"), {}).get("parca", ""),
+                "Yöntem": yontemler.get(p.get("yontem_id"), "?"),
+                "Test Nr": s["test_no"],
+                "Sonuç": SONUC_ISARETI[s["sonuc"]],
+                "Tarih": s["tarih"],
+                "İnspektör notu": s["not_metni"] or "",
+                "Mühendisin red gerekçesi": s.get("muhendis_aciklamasi") or "",
+                "Reddedilme tarihi": (s["guncelleme"] or "")[:10],
+            }
+        )
+        etiket[s["id"]] = (
+            f"{s['test_no']} — {kaynak_metni(p)} — {yontemler.get(p.get('yontem_id'), '?')} "
+            f"— {SONUC_ISARETI[s['sonuc']]}"
+        )
+    st.dataframe(pd.DataFrame(satirlar), hide_index=True)
+
+    if rol != "inspektor":
+        st.caption("Düzeltme ve yeniden onaya sunma işlemini inspektör yapar.")
+        return
+
+    st.markdown("**Düzelt ve yeniden onaya sun**")
+    tumu = st.checkbox("Tümünü seç", key="r_tumu")
+    secilen = st.multiselect(
+        "Düzeltilecek testler",
+        list(etiket.keys()),
+        default=list(etiket.keys()) if tumu else [],
+        format_func=lambda i: etiket[i],
+        key=f"r_coklu_{int(tumu)}",
+    )
+    with st.form("r_duzelt"):
+        sonuc = st.selectbox(
+            "Yeni sonuç",
+            [None, "OK", "NOK"],
+            format_func=lambda x: "— değiştirme —" if x is None else x,
+        )
+        tarih = st.date_input("Yeni test tarihi (isteğe bağlı)", value=None, format="DD.MM.YYYY")
+        not_metni = st.text_area("Düzeltme notu (isteğe bağlı)")
+        kaydet = st.form_submit_button("Seçili testlere uygula")
+    if kaydet:
+        degisiklik = {}
+        if sonuc:
+            degisiklik["sonuc"] = sonuc
+        if tarih:
+            degisiklik["tarih"] = tarih.isoformat()
+        if not_metni.strip():
+            degisiklik["not_metni"] = not_metni.strip()
+        if not secilen:
+            st.error("En az bir test seçin.")
+        elif not degisiklik:
+            st.error("Hiçbir alan doldurulmadı.")
+        else:
+            try:
+                sb().table("test_sonucu").update(degisiklik).in_("id", secilen).execute()
+                st.success(f"{len(secilen)} teste düzeltme uygulandı. Şimdi yeniden onaya sunun.")
+            except Exception as e:
+                st.error(f"Kaydedilemedi: {hata_metni(e)}")
+
+    with st.form("r_sun"):
+        gerekce = st.text_input("Gerekçe / not", value="Düzeltilerek yeniden sunuldu")
+        sun = st.form_submit_button("Seçilenleri yeniden onaya sun")
+    if sun:
+        if not secilen:
+            st.error("En az bir test seçin.")
+        else:
+            basarili, hatalar = 0, []
+            for sid in secilen:
+                try:
+                    sb().rpc(
+                        "durum_gecis",
+                        {
+                            "p_tablo": "test_sonucu",
+                            "p_id": sid,
+                            "p_yeni": "İncelemede",
+                            "p_gerekce": gerekce,
+                        },
+                    ).execute()
+                    basarili += 1
+                except Exception as e:
+                    hatalar.append(f"{etiket[sid]}: {hata_metni(e)}")
+            if basarili:
+                st.success(f"{basarili} sonuç yeniden onaya sunuldu.")
+            for h in hatalar:
+                st.error(h)
 
 
 # ------------------------------------------------- 2. seri üretim planı
