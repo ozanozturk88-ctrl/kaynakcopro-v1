@@ -105,7 +105,7 @@ def wps_idleri(d, ks):
 
 def kaynak_etiketi(d, k):
     p = d["proje"].get(k["proje_id"])
-    return f"{p['kod'] if p else '?'} / {k['kaynak_no']}"
+    return f"{p['kod'] if p else '?'} / {k.get('parca', '')}-{k['kaynak_no']}"
 
 
 def makine_ozeti(k):
@@ -287,7 +287,7 @@ def proje_detayi(d, p):
             k = d["kaynak"].get(t["kaynak_id"], {})
             satirlar.append(
                 {
-                    "Kaynak Nr": k.get("kaynak_no", "?"),
+                    "Kaynak Nr": f"{k.get('parca', '')}-{k.get('kaynak_no', '?')}",
                     "Yöntem": t["yontem"],
                     "Dayanak": DAYANAK_ADI.get(t["dayanak"], t["dayanak"]),
                     "Test Nr": t["test_no"],
@@ -325,7 +325,7 @@ def proje_detayi(d, p):
         for pid in pers:
             kisi = d["personel"].get(pid, {})
             atanan = [
-                k["kaynak_no"] for k in ks if pid in d["personel_of_kaynak"].get(k["id"], [])
+                f"{k['parca']}-{k['kaynak_no']}" for k in ks if pid in d["personel_of_kaynak"].get(k["id"], [])
             ]
             durum, _ = personel_belge_durumu(d["belge_of_personel"].get(pid, []))
             satirlar.append(
@@ -368,7 +368,7 @@ def proje_detayi(d, p):
             wps = d["prosedur"][wid]
             wpqr = d["wpqr"].get(d["wpqr_of_wps"].get(wid))
             kullananlar = [
-                k["kaynak_no"] for k in ks if d["wps_of_kaynak"].get(k["id"]) == wid
+                f"{k['parca']}-{k['kaynak_no']}" for k in ks if d["wps_of_kaynak"].get(k["id"]) == wid
             ]
             satirlar.append(
                 {
