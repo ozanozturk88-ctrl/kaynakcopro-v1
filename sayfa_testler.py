@@ -27,9 +27,54 @@ def hata_metni(e):
     return getattr(e, "message", None) or str(e)
 
 
-def sira_anahtari(k):
+def kaynak_sirasi(k):
     sayi = (k.get("kaynak_no") or "")[1:]
-    return int(sayi) if sayi.isdigit() else 0
+    return (k.get("alt_komponent_id") or 0, int(sayi) if sayi.isdigit() else 0)
+
+
+def kaynak_etiketi(k):
+    """Kaynak numarası her alt grupta 1'den başladığı için grup adıyla birlikte yazılır."""
+    return f"{k.get('parca') or ''}-{k.get('kaynak_no') or '?'}"
+
+
+def onay_bekleyen_tablosu(projeler, yontemler, kullanicilar):
+    """Tüm projelerde mühendis onayını bekleyen sonuçları tablo olarak gösterir."""
+    try:
+        sonuclar = sb().table("test_sonucu").select("*").eq("durum", "İncelemede").execute().data
+        if not sonuclar:
+            st.success("✅ Onay bekleyen test yok.")
+            return
+        planlar = {
+            p["id"]: p
+            for p in sb()
+            .table("test_plani")
+            .select("*")
+            .in_("id", [s["plan_id"] for s in sonuclar])
+            .execute()
+            .data
+        }
+        kaynaklar = {k["id"]: k for k in sb().table("birlesim").select("*").execute().data}
+    except Exception:
+        st.error("Onay bekleyen testler okunamadı. Tablo izinlerini kontrol edin.")
+        return
+    satirlar = []
+    for s in sorted(sonuclar, key=lambda s: s["test_no"]):
+        p = planlar.get(s["plan_id"], {})
+        k = kaynaklar.get(p.get("kaynak_id"))
+        satirlar.append(
+            {
+                "Proje": projeler.get(p.get("proje_id"), "?"),
+                "Alt grup / Kaynak": kaynak_etiketi(k) if k else "?",
+                "Yöntem": yontemler.get(p.get("yontem_id"), "?"),
+                "Test Nr": s["test_no"],
+                "Sonuç": SONUC_ISARETI[s["sonuc"]],
+                "Tarih": s["tarih"],
+                "İnspektör": kullanicilar.get(s["inspektor_id"], ""),
+                "İnspektör notu": s["not_metni"] or "",
+            }
+        )
+    st.dataframe(pd.DataFrame(satirlar), hide_index=True)
+    st.caption("Bu liste tüm projeleri kapsar. Onaylamak için ilgili projeyi ve alt grubu aşağıdan seçin.")
 
 
 def seri_plana_ekle(proje_id, ciftler):
@@ -163,8 +208,7 @@ def bekleyen_paneli(rol, projeler, yontemler, kullanicilar):
                     satirlar.append(
                         {
                             "Proje": projeler.get(p["proje_id"], "?"),
-                            "Kaynak Nr": k.get("kaynak_no", "?"),
-                            "Parça": k.get("parca", ""),
+                            "Alt grup / Kaynak": kaynak_etiketi(k) if k else "?",
                             "Yöntem": yontemler.get(p["yontem_id"], "?"),
                             "Test Nr": s["test_no"],
                             "Kaynak": "Devreye alma",
@@ -233,28 +277,76 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
         }
 
     try:
-        kaynaklar = sorted(
+        kaynaklar_tum = sorted(
             sb().table("birlesim").select("*").eq("proje_id", pid).execute().data,
-            key=sira_anahtari,
+            key=kaynak_sirasi,
         )
-        planlar = planlari_oku()
+        ustler = sb().table("ust_komponent").select("*").eq("proje_id", pid).execute().data
+        altlar = []
+        if ustler:
+            altlar = (
+                sb()
+                .table("alt_komponent")
+                .select("*")
+                .in_("ust_komponent_id", [u["id"] for u in ustler])
+                .execute()
+                .data
+            )
+        planlar_tum = planlari_oku()
     except Exception:
         st.error("Kaynaklar ve testler okunamadı. Tablo izinlerini kontrol edin.")
         return
-    kaynak_adlari = {k["id"]: f"{k['kaynak_no']} — {k['parca']}" for k in kaynaklar}
-    kaynak_numaralari = {k["id"]: k["kaynak_no"] for k in kaynaklar}
+    ust_adlari = {u["id"]: u["ad"] for u in ustler}
+    grup_etiketleri = {}
+    if any(k.get("alt_komponent_id") is None for k in kaynaklar_tum):
+        grup_etiketleri[0] = "Grupsuz kaynaklar (eski kayıtlar)"
+    for x in sorted(altlar, key=lambda x: (x["ust_komponent_id"], x["no"])):
+        grup_etiketleri[x["id"]] = (
+            f"{ust_adlari[x['ust_komponent_id']]} › {x['no']}-{x['ad']}-{x['kod']}"
+        )
+    kaynak_numaralari = {k["id"]: kaynak_etiketi(k) for k in kaynaklar_tum}
+
+    st.markdown("**Alt kaynaklı grup seçimi**")
+    st.caption(
+        "Testler alt gruplar sırayla yapıldığı için işlemler seçtiğiniz alt gruplara göre listelenir. "
+        "Dilerseniz projenin tüm alt gruplarını birlikte seçebilirsiniz."
+    )
+    tum_gruplar = st.checkbox("Bu projeye ait tüm alt grupları seç", key=f"g_tum_{pid}")
+    secili_gruplar = st.multiselect(
+        "Alt kaynaklı grup(lar)",
+        list(grup_etiketleri.keys()),
+        default=list(grup_etiketleri.keys()) if tum_gruplar else [],
+        format_func=lambda i: grup_etiketleri[i],
+        key=f"g_sec_{pid}_{int(tum_gruplar)}",
+    )
+    if grup_etiketleri and not secili_gruplar:
+        st.info("Test istemek, sonuç girmek ya da onaylamak için bir veya birkaç alt grup seçin.")
+    secili_set = set(secili_gruplar)
+    kaynaklar = [k for k in kaynaklar_tum if (k.get("alt_komponent_id") or 0) in secili_set]
+    secili_kaynak_idleri = {k["id"] for k in kaynaklar}
+    kaynak_adlari = {k["id"]: kaynak_etiketi(k) for k in kaynaklar}
+
+    def filtrele(liste):
+        return [p for p in liste if p["kaynak_id"] in secili_kaynak_idleri]
+
+    planlar = filtrele(planlar_tum)
 
     # ---------------------------------------------------------- test iste
     istek = False
     with st.expander("Test iste (devreye alma)"):
         if not kaynaklar:
-            st.info("Bu projede henüz kaynak yok. Önce Proje Kaynak Haritası'ndan kaynak ekleyin.")
+            st.info(
+                "Seçili alt gruplarda kaynak yok. Yukarıdan alt grup seçin ya da önce "
+                "Proje Kaynak Haritası'ndan kaynak ekleyin."
+            )
         else:
+            tum_k = st.checkbox("Seçili alt grupların tüm kaynaklarını seç", key=f"ti_tumk_{pid}")
             sec_kaynaklar = st.multiselect(
                 "Kaynaklar",
                 list(kaynak_adlari.keys()),
+                default=list(kaynak_adlari.keys()) if tum_k else [],
                 format_func=lambda i: kaynak_adlari[i],
-                key=f"ti_kaynak_{pid}",
+                key=f"ti_kaynak_{pid}_{int(tum_k)}_{len(kaynak_adlari)}",
             )
             sec_yontemler = st.multiselect(
                 "Test yöntemleri",
@@ -340,8 +432,9 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
 
     # ---------------------------------------------------- güncel durum
     try:
-        planlar = planlari_oku()
-        sonuclar = sonuclari_oku(planlar)
+        planlar_tum = planlari_oku()
+        planlar = filtrele(planlar_tum)
+        sonuclar = sonuclari_oku(planlar_tum)
     except Exception:
         st.error("Test sonuçları okunamadı. Tablo izinlerini kontrol edin.")
         return
@@ -365,7 +458,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                 if sonuclar.get(p["id"], {}).get("durum") in ("Taslak", "Reddedildi")
             ]
             if not acik:
-                st.info("Sonuç girilecek (Taslak ya da reddedilmiş) test yok.")
+                st.info("Seçili alt gruplarda sonuç girilecek (Taslak ya da reddedilmiş) test yok.")
             else:
                 etiket = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in acik}
                 st.markdown("**1) Testleri seçin ve sonucu girin**")
@@ -375,7 +468,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                     list(etiket.keys()),
                     default=list(etiket.keys()) if tumu else [],
                     format_func=lambda i: etiket[i],
-                    key=f"t_coklu_{pid}_{int(tumu)}",
+                    key=f"t_coklu_{pid}_{int(tumu)}_{len(etiket)}",
                 )
                 with st.form(f"toplu_sonuc_{pid}"):
                     sonuc = st.selectbox("Sonuç (seçili tüm testlere uygulanır)", SONUC_LISTESI)
@@ -416,7 +509,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                         list(etiket2.keys()),
                         default=list(etiket2.keys()) if tumu2 else [],
                         format_func=lambda i: etiket2[i],
-                        key=f"t_coklu2_{pid}_{int(tumu2)}",
+                        key=f"t_coklu2_{pid}_{int(tumu2)}_{len(etiket2)}",
                     )
                     with st.form(f"toplu_sun_{pid}"):
                         gerekce = st.text_input("Gerekçe / not", value="Sonuç onaya sunuldu")
@@ -451,9 +544,14 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
     # ---------------------------------------------------------- onay (mühendis / vekil)
     if rol in ("muhendis", "vekil"):
         with st.expander("Onay bekleyen sonuçlar", expanded=True):
+            if st.button("Onay bekleyen testleri görüntüle", key=f"onay_gor_{pid}"):
+                st.session_state["onay_gor_acik"] = not st.session_state.get("onay_gor_acik", False)
+            if st.session_state.get("onay_gor_acik"):
+                onay_bekleyen_tablosu(projeler, yontemler, kullanicilar)
+                st.divider()
             bekleyen = [p for p in planlar if sonuclar.get(p["id"], {}).get("durum") == "İncelemede"]
             if not bekleyen:
-                st.info("Onay bekleyen sonuç yok.")
+                st.info("Seçili alt gruplarda onay bekleyen sonuç yok.")
             else:
                 etiket = {sonuclar[p["id"]]["id"]: test_etiketi(p) for p in bekleyen}
                 tumu = st.checkbox("Tümünü seç", key=f"o_tumu_{pid}")
@@ -462,7 +560,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                     list(etiket.keys()),
                     default=list(etiket.keys()) if tumu else [],
                     format_func=lambda i: etiket[i],
-                    key=f"o_coklu_{pid}_{int(tumu)}",
+                    key=f"o_coklu_{pid}_{int(tumu)}_{len(etiket)}",
                 )
                 if secilen:
                     ozet_satirlari = []
@@ -534,7 +632,7 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
                 list(etiket_f.keys()),
                 default=list(etiket_f.keys()) if tumu_f else [],
                 format_func=lambda i: etiket_f[i],
-                key=f"f_coklu_{pid}_{int(tumu_f)}",
+                key=f"f_coklu_{pid}_{int(tumu_f)}_{len(etiket_f)}",
             )
             secili = [p for p in planlar if p["id"] in sec_f]
             ortak = None
@@ -578,17 +676,18 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
 
     # ---------------------------------------------------------- özet ve liste
     try:
-        planlar = planlari_oku()
-        sonuclar = sonuclari_oku(planlar)
+        planlar_hepsi = planlari_oku()
+        sonuclar = sonuclari_oku(planlar_hepsi)
     except Exception:
         st.error("Test sonuçları okunamadı.")
         return
 
-    st.subheader("Devreye alma testleri: durum")
-    if not planlar:
+    st.subheader("Devreye alma testleri: proje geneli durum")
+    if not planlar_hepsi:
         st.info("Bu proje için henüz devreye alma testi istenmedi.")
         return
 
+    planlar = planlar_hepsi
     ok = sum(1 for p in planlar if sonuclar[p["id"]]["sonuc"] == "OK")
     nok = sum(1 for p in planlar if sonuclar[p["id"]]["sonuc"] == "NOK")
     yapilmadi = sum(1 for p in planlar if sonuclar[p["id"]]["sonuc"] == "Yapılmadı")
@@ -627,18 +726,20 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
     else:
         st.success("🟢 Tüm devreye alma testleri OK ve onaylı: proje seriye devredilebilir.")
 
+    planlar = filtrele(planlar_hepsi)
+    st.markdown("**Seçili alt gruplardaki testler**")
+    if not planlar:
+        st.info("Seçili alt gruplar için test istenmemiş (ya da alt grup seçilmemiş).")
+        return
     satirlar = []
     for p in sorted(
         planlar,
-        key=lambda p: (
-            sira_anahtari({"kaynak_no": kaynak_numaralari.get(p["kaynak_id"], "")}),
-            p["id"],
-        ),
+        key=lambda p: (kaynak_numaralari.get(p["kaynak_id"], ""), p["id"]),
     ):
         s = sonuclar[p["id"]]
         satirlar.append(
             {
-                "Kaynak Nr": kaynak_numaralari.get(p["kaynak_id"], "?"),
+                "Alt grup / Kaynak": kaynak_numaralari.get(p["kaynak_id"], "?"),
                 "Yöntem": yontemler.get(p["yontem_id"], "?"),
                 "Dayanak": DAYANAK_ADI.get(p["dayanak"], p["dayanak"]),
                 "Dayanak notu": p["dayanak_notu"] or "",
@@ -682,7 +783,8 @@ def reddedilenler(projeler, yontemler, kullanicilar, rol):
         return
 
     def kaynak_metni(p):
-        return kaynaklar.get(p["kaynak_id"], {}).get("kaynak_no", "?")
+        k = kaynaklar.get(p["kaynak_id"])
+        return kaynak_etiketi(k) if k else "?"
 
     satirlar = []
     etiket = {}
@@ -692,8 +794,7 @@ def reddedilenler(projeler, yontemler, kullanicilar, rol):
         satirlar.append(
             {
                 "Proje": proje,
-                "Kaynak Nr": kaynak_metni(p),
-                "Parça": kaynaklar.get(p.get("kaynak_id"), {}).get("parca", ""),
+                "Alt grup / Kaynak": kaynak_metni(p),
                 "Yöntem": yontemler.get(p.get("yontem_id"), "?"),
                 "Test Nr": s["test_no"],
                 "Sonuç": SONUC_ISARETI[s["sonuc"]],
@@ -849,8 +950,9 @@ def seri_plani(projeler, yontemler, rol):
         kaynaklar = {}
     satirlar = [
         {
-            "Kaynak Nr": kaynaklar.get(p["kaynak_id"], {}).get("kaynak_no", ""),
-            "Parça": kaynaklar.get(p["kaynak_id"], {}).get("parca", ""),
+            "Alt grup / Kaynak": kaynak_etiketi(kaynaklar[p["kaynak_id"]])
+            if p["kaynak_id"] in kaynaklar
+            else "",
             "Yöntem": yontemler.get(p["yontem_id"], "?"),
             "Sıklık": p["siklik"],
             "Dayanak": DAYANAK_ADI.get(p["dayanak"], p["dayanak"]),
