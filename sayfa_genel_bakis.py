@@ -8,6 +8,7 @@ import streamlit as st
 
 from ortak import MEKANIZASYON_ADI, TUR_ADI, sb
 from sayfa_prosedur import aralik
+from uyarilar import uyari_paneli
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_birlestir
 
 TABLOLAR = [
@@ -179,7 +180,7 @@ def ekran():
     except Exception:
         st.error("Veriler okunamadı. Tablo izinlerini kontrol edin.")
         return
-
+    uyari_paneli()
     s1, s2, s3, s4 = st.tabs(
         [
             "Projelere genel bakış",
