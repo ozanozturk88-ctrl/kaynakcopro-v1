@@ -5,6 +5,7 @@ import streamlit as st
 
 from ortak import oku, sb
 from testdurum import isik, ozet, ozet_metni, testleri_yukle
+from uyarilar import uyari_paneli
 
 
 def hata_metni(e):
@@ -63,6 +64,7 @@ def ekran():
                 bildir(*sonuc)
 
     # ------------------------------------------------------------ liste
+        uyari_paneli()
     st.subheader("Kayıtlı projeler")
     try:
         veri = oku("proje")
