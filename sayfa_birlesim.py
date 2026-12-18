@@ -5,6 +5,7 @@ import streamlit as st
 
 from ortak import MEKANIZASYON_ADI, TUR_ADI, harita, oku, sb
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_yukle
+from uyarilar import uyari_paneli
 
 KATEGORILER = ["kaynak_yontemi", "malzeme_cinsi", "robot_markasi", "makine_markasi"]
 
@@ -36,6 +37,10 @@ def deger_sec(secim, elle):
     """Elle yazılan değer varsa onu, yoksa listeden seçileni verir."""
     elle = (elle or "").strip()
     return elle or secim
+
+
+def uzunluk_toplami(ks):
+    return sum(float(k["kaynak_uzunlugu_mm"]) for k in ks if k.get("kaynak_uzunlugu_mm") is not None)
 
 
 def ekran():
@@ -90,6 +95,7 @@ def ekran():
         format_func=lambda i: projeler[i],
         key="harita_proje",
     )
+    uyari_paneli(pid)
 
     try:
         ustler = sorted(
@@ -178,6 +184,7 @@ def ekran():
                     "Mekanizasyon": MEKANIZASYON_ADI.get(k["mekanizasyon"], "") if k["mekanizasyon"] else "",
                     "Birleşim tipi": k["birlesim_tipi"] or "",
                     "Kalınlık (mm)": k["kalinlik_mm"],
+                    "Uzunluk (mm)": k.get("kaynak_uzunlugu_mm"),
                     "Malzeme cinsi": k.get("malzeme_cinsi") or "",
                     "WPS Nr": prosedur_numaralari.get(wps_id, ""),
                     "WPQR Nr": wpqr_numaralari.get(wpqr_id, ""),
@@ -193,7 +200,9 @@ def ekran():
             )
         return satirlar
 
-    st.metric("Projedeki toplam kaynak sayısı", len(kaynaklar))
+    m1, m2 = st.columns(2)
+    m1.metric("Projedeki toplam kaynak sayısı", len(kaynaklar))
+    m2.metric("Projedeki toplam kaynak uzunluğu (mm)", f"{uzunluk_toplami(kaynaklar):g}")
 
     # ------------------------------ projenin tüm alt gruplarını görüntüle
     tum_goster = st.checkbox(
@@ -211,7 +220,7 @@ def ekran():
                     if ks:
                         st.dataframe(pd.DataFrame(ozellik_satirlari(ks)), hide_index=True)
                     else:
-                        st.info("Bu alt grupta henüz kaynak yok.")
+                        st.warning("⚠️ Bu alt grupta henüz kaynak tanımlanmamış.")
         if grupsuz:
             with st.expander(f"Grupsuz kaynaklar (eski kayıtlar) — {len(grupsuz)} kaynak", expanded=True):
                 st.dataframe(pd.DataFrame(ozellik_satirlari(grupsuz)), hide_index=True)
@@ -256,6 +265,8 @@ def ekran():
                     "Alt grup": x["ad"],
                     "Kod": x["kod"],
                     "Kaynak sayısı": len(ks),
+                    "Toplam uzunluk (mm)": uzunluk_toplami(ks) or "",
+                    "Uyarı": "⚠️ Kaynak tanımlı değil" if not ks else "",
                     "Test durumu": isik(o),
                     "Test özeti": ozet_metni(o),
                 }
@@ -330,7 +341,9 @@ def ekran():
     st.subheader(f"Kaynaklar — {baslik}")
     secili_idler = []
     if not hedef:
-        st.info("Bu grupta henüz kaynak yok." + (" Yukarıdan kaynak sayısını girin." if yazabilir else ""))
+        st.warning(
+            "⚠️ Bu grupta henüz kaynak tanımlanmamış." + (" Yukarıdan kaynak sayısını girin." if yazabilir else "")
+        )
     else:
         secim_satirlari = [
             {
@@ -339,6 +352,7 @@ def ekran():
                 "Mekanizasyon": MEKANIZASYON_ADI.get(k["mekanizasyon"], "") if k["mekanizasyon"] else "",
                 "Birleşim tipi": k["birlesim_tipi"] or "",
                 "Kalınlık (mm)": k["kalinlik_mm"],
+                "Uzunluk (mm)": k.get("kaynak_uzunlugu_mm"),
                 "Malzeme cinsi": k.get("malzeme_cinsi") or "",
                 "Personel": personel_metni(k),
             }
@@ -395,6 +409,9 @@ def ekran():
                 key=f"tb_malz_{anahtar}",
             )
             malzeme_elle = b4.text_input("Malzeme cinsi (elle yaz)", key=f"tb_malz_e_{anahtar}")
+            uzunluk = st.number_input(
+                "Kaynak uzunluğu (mm)", value=None, min_value=0.0, key=f"tb_uz_{anahtar}"
+            )
             c1, c2, c3 = st.columns(3)
             robot_sec = c1.selectbox(
                 "Kaynak robotu markası (listeden)",
@@ -476,6 +493,8 @@ def ekran():
                     degisiklik[alan] = deger
             if kalinlik is not None:
                 degisiklik["kalinlik_mm"] = kalinlik
+            if uzunluk is not None:
+                degisiklik["kaynak_uzunlugu_mm"] = uzunluk
             if mek:
                 degisiklik["mekanizasyon"] = mek
             if not degisiklik and wps is None and not personel and not tasi:
@@ -534,7 +553,9 @@ def ekran():
 
     # ---------------------------------------------------------- harita
     st.subheader(f"Kaynak haritası — {baslik}")
-    st.metric("Bu alt gruptaki kaynak sayısı", len(hedef))
+    h1, h2 = st.columns(2)
+    h1.metric("Bu alt gruptaki kaynak sayısı", len(hedef))
+    h2.metric("Bu alt gruptaki toplam kaynak uzunluğu (mm)", f"{uzunluk_toplami(hedef):g}")
     if hedef:
         st.dataframe(pd.DataFrame(harita_satirlari(hedef)), hide_index=True)
 
