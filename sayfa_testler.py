@@ -38,7 +38,10 @@ def kaynak_etiketi(k):
 
 
 def onay_bekleyen_tablosu(projeler, yontemler, kullanicilar):
-    """Tüm projelerde mühendis onayını bekleyen sonuçları tablo olarak gösterir."""
+    """Tüm projelerde onay bekleyen sonuçları listeler; buradan doğrudan onaylanabilir ya da reddedilebilir."""
+    if "oq_mesaj" in st.session_state:
+        tur, metin = st.session_state.pop("oq_mesaj")
+        getattr(st, tur)(metin)
     try:
         sonuclar = sb().table("test_sonucu").select("*").eq("durum", "İncelemede").execute().data
         if not sonuclar:
@@ -58,6 +61,8 @@ def onay_bekleyen_tablosu(projeler, yontemler, kullanicilar):
         st.error("Onay bekleyen testler okunamadı. Tablo izinlerini kontrol edin.")
         return
     satirlar = []
+    idler = []
+    etiket = {}
     for s in sorted(sonuclar, key=lambda s: s["test_no"]):
         p = planlar.get(s["plan_id"], {})
         k = kaynaklar.get(p.get("kaynak_id"))
@@ -73,8 +78,54 @@ def onay_bekleyen_tablosu(projeler, yontemler, kullanicilar):
                 "İnspektör notu": s["not_metni"] or "",
             }
         )
-    st.dataframe(pd.DataFrame(satirlar), hide_index=True)
-    st.caption("Bu liste tüm projeleri kapsar. Onaylamak için ilgili projeyi ve alt grubu aşağıdan seçin.")
+        idler.append(s["id"])
+        etiket[s["id"]] = f"{s['test_no']} — {yontemler.get(p.get('yontem_id'), '?')}"
+
+    st.markdown(f"**Tüm projelerde onay bekleyen {len(satirlar)} sonuç**")
+    tum = st.checkbox("Tümünü seç", key="oq_tumu")
+    df = pd.DataFrame(satirlar)
+    df.insert(0, "Seç", bool(tum))
+    duzenlenen = st.data_editor(
+        df,
+        hide_index=True,
+        disabled=[c for c in df.columns if c != "Seç"],
+        column_config={"Seç": st.column_config.CheckboxColumn("Seç")},
+        key=f"oq_editor_{int(tum)}_{len(satirlar)}",
+    )
+    secili = [idler[i] for i, v in enumerate(duzenlenen["Seç"].tolist()) if v]
+    st.caption(f"Seçili: {len(secili)} sonuç. Satırları tikleyip aşağıdan doğrudan onaylayabilir ya da reddedebilirsiniz.")
+    with st.form("oq_form"):
+        gerekce = st.text_input("Mühendis açıklaması / gerekçe (onay ve red için zorunlu)")
+        k1, k2 = st.columns(2)
+        onayla = k1.form_submit_button("Seçilenleri onayla")
+        reddet = k2.form_submit_button("Seçilenleri reddet")
+    if onayla or reddet:
+        if not secili:
+            st.error("Önce tablodan en az bir sonuç seçin.")
+            return
+        yeni_durum = "Onaylandı" if onayla else "Reddedildi"
+        basarili, hatalar = 0, []
+        for sid in secili:
+            try:
+                sb().rpc(
+                    "durum_gecis",
+                    {
+                        "p_tablo": "test_sonucu",
+                        "p_id": sid,
+                        "p_yeni": yeni_durum,
+                        "p_gerekce": gerekce,
+                    },
+                ).execute()
+                basarili += 1
+            except Exception as e:
+                hatalar.append(f"{etiket[sid]}: {hata_metni(e)}")
+        if hatalar:
+            for h in hatalar:
+                st.error(h)
+        if basarili:
+            fiil = "onaylandı" if onayla else "reddedildi ve gerekçesiyle inspektöre geri gönderildi"
+            st.session_state["oq_mesaj"] = ("success", f"{basarili} sonuç {fiil}.")
+            st.rerun()
 
 
 def seri_plana_ekle(proje_id, ciftler):
@@ -326,8 +377,24 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
     secili_kaynak_idleri = {k["id"] for k in kaynaklar}
     kaynak_adlari = {k["id"]: kaynak_etiketi(k) for k in kaynaklar}
 
+    yontem_filtresi = st.multiselect(
+        "Test yöntemi filtresi (boş bırakırsanız tüm yöntemler)",
+        list(yontemler.keys()),
+        format_func=lambda i: yontemler[i],
+        key=f"y_filtre_{pid}",
+    )
+    st.caption(
+        "İpucu: yalnızca VT ya da yalnızca MAKRO gibi bir yöntem seçip aşağıdaki 'Tümünü seç' "
+        "kutusunu işaretlerseniz, o yöntemin tüm testleri seçilir."
+    )
+
     def filtrele(liste):
-        return [p for p in liste if p["kaynak_id"] in secili_kaynak_idleri]
+        return [
+            p
+            for p in liste
+            if p["kaynak_id"] in secili_kaynak_idleri
+            and (not yontem_filtresi or p["yontem_id"] in yontem_filtresi)
+        ]
 
     planlar = filtrele(planlar_tum)
 
