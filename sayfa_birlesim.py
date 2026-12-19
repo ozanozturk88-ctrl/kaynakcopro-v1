@@ -5,7 +5,7 @@ import streamlit as st
 
 from ortak import MEKANIZASYON_ADI, TUR_ADI, harita, oku, sb
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_yukle
-from uyarilar import uyari_paneli
+from teknik_resim import teknik_resim_bolumu
 
 KATEGORILER = ["kaynak_yontemi", "malzeme_cinsi", "robot_markasi", "makine_markasi"]
 
@@ -552,6 +552,12 @@ def ekran():
                     bildir(*sonuc)
 
     # ---------------------------------------------------------- harita
+
+
+    if g is not None:
+        teknik_resim_bolumu(g, hedef, yazabilir)
+
+    
     st.subheader(f"Kaynak haritası — {baslik}")
     h1, h2 = st.columns(2)
     h1.metric("Bu alt gruptaki kaynak sayısı", len(hedef))
