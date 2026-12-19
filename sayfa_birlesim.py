@@ -557,6 +557,7 @@ def ekran():
     
     if g is not None:
         teknik_resim_bolumu(g, hedef, yazabilir)
+        
     h1, h2 = st.columns(2)
     h1.metric("Bu alt gruptaki kaynak sayısı", len(hedef))
     h2.metric("Bu alt gruptaki toplam kaynak uzunluğu (mm)", f"{uzunluk_toplami(hedef):g}")
