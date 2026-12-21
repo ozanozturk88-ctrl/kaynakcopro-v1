@@ -69,18 +69,21 @@ def _yazi_tipi(boyut):
         return ImageFont.load_default()
 
 
-def isaretleri_ciz(png_baytlari, isaretler, vurgulu=None, genislik=None):
+def isaretleri_ciz(png_baytlari, isaretler, vurgulu=None, genislik=None, boyut=1.0):
     """Önizleme üzerine kaynak işaretlerini (W1, W2...) çizer.
 
     isaretler: [{"x": 0-1, "y": 0-1, "etiket": "W1"}]; vurgulu: öne çıkarılacak etiket.
+    Yazının çevresinde çerçeve yoktur; okunaklı olması için yalnızca ince beyaz bir hale vardır.
     """
     img = Image.open(io.BytesIO(png_baytlari)).convert("RGB")
     if genislik and img.width != genislik:
         oran = genislik / img.width
         img = img.resize((genislik, max(1, round(img.height * oran))), Image.LANCZOS)
     cizim = ImageDraw.Draw(img)
-    yaricap = max(7, img.width // 150)
-    font = _yazi_tipi(max(14, img.width // 55))
+    yaricap = max(5, round(img.width / 170 * boyut))
+    yazi_boyutu = max(14, round(img.width / 48 * boyut))
+    font = _yazi_tipi(yazi_boyutu)
+    hale = max(2, round(yazi_boyutu / 9))
     for it in isaretler:
         x, y = it["x"] * img.width, it["y"] * img.height
         renk = (0, 110, 230) if it["etiket"] == vurgulu else (220, 30, 30)
@@ -88,15 +91,21 @@ def isaretleri_ciz(png_baytlari, isaretler, vurgulu=None, genislik=None):
             [x - yaricap, y - yaricap, x + yaricap, y + yaricap],
             fill=renk,
             outline=(255, 255, 255),
-            width=2,
+            width=1,
         )
-        kutu = cizim.textbbox((0, 0), it["etiket"], font=font)
+        kutu = cizim.textbbox((0, 0), it["etiket"], font=font, stroke_width=hale)
         tw, th = kutu[2] - kutu[0], kutu[3] - kutu[1]
-        tx, ty = x + yaricap + 3, y - yaricap - th - 6
-        tx = min(max(0, tx), img.width - tw - 8)
-        ty = min(max(0, ty), img.height - th - 8)
-        cizim.rectangle([tx - 3, ty - 3, tx + tw + 3, ty + th + 5], fill=(255, 255, 255), outline=renk, width=2)
-        cizim.text((tx, ty), it["etiket"], fill=renk, font=font)
+        tx, ty = x + yaricap + 2, y - yaricap - th
+        tx = min(max(0, tx), img.width - tw - 2)
+        ty = min(max(0, ty), img.height - th - 2)
+        cizim.text(
+            (tx, ty),
+            it["etiket"],
+            fill=renk,
+            font=font,
+            stroke_width=hale,
+            stroke_fill=(255, 255, 255),
+        )
     return img
 
 
@@ -144,6 +153,21 @@ def resmi_yukle(g, dosya, revizyon, aciklama):
 
 
 # --------------------------------------------------------------- sayfa bölümü
+def _ayni(a, b):
+    return abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+
+
+def _mod_secici(anahtar, secenekler):
+    """Görüntüle / Düzenle düğmeleri. Seçim yoksa resim kapalıdır."""
+    try:
+        return st.segmented_control(
+            "Teknik resim", secenekler, key=anahtar, label_visibility="collapsed"
+        )
+    except AttributeError:
+        sec = st.radio("Teknik resim", ["Kapalı"] + secenekler, horizontal=True, key=anahtar)
+        return None if sec == "Kapalı" else sec
+
+
 def teknik_resim_bolumu(g, kaynaklar, yazabilir):
     """Seçili alt grubun teknik resimlerini ve kaynak konumlarını gösterir/yönetir."""
     gid = g["id"]
@@ -218,113 +242,182 @@ def teknik_resim_bolumu(g, kaynaklar, yazabilir):
     )
     resim = next(r for r in resimler if r["id"] == rid)
 
+    # Kaydedilmiş işaretler (resim dosyası indirilmeden okunur)
     try:
-        png = resim_indir(resim["goruntu_yol"])
         isaret_satirlari = (
             sb().table("kaynak_isareti").select("*").eq("resim_id", rid).execute().data
         )
     except Exception as e:
-        st.error(f"Resim okunamadı: {hata_metni(e)}")
+        st.error(f"İşaretler okunamadı: {hata_metni(e)}")
         return
-    isaretler = {i["birlesim_id"]: i for i in isaret_satirlari}
+    kayitli = {i["birlesim_id"]: (float(i["x"]), float(i["y"])) for i in isaret_satirlari}
     no_of = {k["id"]: k["kaynak_no"] for k in kaynaklar}
     sirali = sorted(
         kaynaklar,
         key=lambda k: int(k["kaynak_no"][1:]) if (k["kaynak_no"] or "")[1:].isdigit() else 0,
     )
 
-    genislik = st.slider(
-        "Görüntü genişliği (piksel)", 600, 1800, 1100, 100, key=f"tr_gen_{gid}"
+    # Resim sayfadan çıkılınca kapanır: mod düğmesi görünmeyince Streamlit durumunu siler.
+    mod_anahtari = f"tr_mod_{rid}"
+    taslak_anahtari = f"tr_taslak_{rid}"
+    if mod_anahtari not in st.session_state:
+        st.session_state.pop(taslak_anahtari, None)  # sayfaya yeni girildi: kaydedilmemişi at
+    secenekler = ["Görüntüle"] + (["Düzenle"] if yazabilir else [])
+    mod = _mod_secici(mod_anahtari, secenekler)
+
+    isaretli_kayitli = sum(1 for k in sirali if k["id"] in kayitli)
+    st.caption(
+        f"{isaretli_kayitli} / {len(sirali)} kaynak bu resimde işaretli. "
+        + ("Resmi açmak için Görüntüle'yi" + (" ya da Düzenle'yi" if yazabilir else "") + " seçin."
+           if mod is None else "")
     )
 
-    secili_no = None
-    if yazabilir and sirali:
-        anahtar = f"tr_kaynak_{rid}"
-        if f"tr_sonraki_{rid}" in st.session_state:
-            st.session_state[anahtar] = st.session_state.pop(f"tr_sonraki_{rid}")
-        if anahtar not in st.session_state:
-            ilk = next((k["id"] for k in sirali if k["id"] not in isaretler), sirali[0]["id"])
-            st.session_state[anahtar] = ilk
-        secili_kaynak = st.selectbox(
-            "Konumu işaretlenecek kaynak",
-            [k["id"] for k in sirali],
-            format_func=lambda i: f"{no_of[i]} {'✅ işaretli' if i in isaretler else '⬜ işaretsiz'}",
-            key=anahtar,
-        )
-        secili_no = no_of.get(secili_kaynak)
-    elif yazabilir:
-        st.warning("⚠️ Bu alt grupta kaynak tanımlanmamış. Önce kaynak sayısını girin.")
+    taslak = st.session_state.get(taslak_anahtari)
+    taslak_farki = bool(taslak is not None and (
+        any(k not in kayitli or not _ayni(v, kayitli[k]) for k, v in taslak.items())
+        or any(k not in taslak for k in kayitli)
+    ))
 
-    liste = [
-        {"x": float(isaretler[k["id"]]["x"]), "y": float(isaretler[k["id"]]["y"]), "etiket": k["kaynak_no"]}
-        for k in sirali
-        if k["id"] in isaretler
-    ]
-    goruntu = isaretleri_ciz(png, liste, vurgulu=secili_no, genislik=genislik)
+    if mod is not None:
+        try:
+            png = resim_indir(resim["goruntu_yol"])
+        except Exception as e:
+            st.error(f"Resim okunamadı: {hata_metni(e)}")
+            return
+        a1, a2 = st.columns(2)
+        genislik = a1.slider("Görüntü genişliği (piksel)", 600, 1800, 1100, 100, key=f"tr_gen_{gid}")
+        boyut = a2.slider("İşaret boyutu (%)", 50, 250, 100, 10, key=f"tr_boy_{gid}") / 100
 
-    if yazabilir and sirali and streamlit_image_coordinates is not None:
-        st.caption(
-            "Resimde seçili kaynağın bulunduğu yere tıklayın. İşaret oraya konur ve sıradaki "
-            "işaretsiz kaynağa geçilir. Mavi işaret seçili kaynağı gösterir."
-        )
-        tik = streamlit_image_coordinates(
-            goruntu, key=f"tr_tik_{rid}", width=genislik, png_compression_level=3
-        )
-        if tik:
-            tik_kimligi = (tik.get("x"), tik.get("y"), tik.get("unix_time"))
-            if st.session_state.get(f"tr_son_tik_{rid}") != tik_kimligi:
-                st.session_state[f"tr_son_tik_{rid}"] = tik_kimligi
-                x = min(max(tik["x"] / tik["width"], 0.0), 1.0)
-                y = min(max(tik["y"] / tik["height"], 0.0), 1.0)
+        if mod == "Görüntüle":
+            if taslak_farki:
+                st.warning(
+                    "Kaydedilmemiş işaret değişiklikleriniz var. Düzenle'ye dönüp Kaydet'e basın; "
+                    "burada kayıtlı hali görüyorsunuz."
+                )
+            liste = [
+                {"x": kayitli[k["id"]][0], "y": kayitli[k["id"]][1], "etiket": k["kaynak_no"]}
+                for k in sirali
+                if k["id"] in kayitli
+            ]
+            st.image(isaretleri_ciz(png, liste, genislik=genislik, boyut=boyut), width=genislik)
+
+        elif mod == "Düzenle" and yazabilir:
+            if taslak is None:
+                taslak = dict(kayitli)
+                st.session_state[taslak_anahtari] = taslak
+            secili_kaynak = None
+            secili_no = None
+            if sirali:
+                anahtar = f"tr_kaynak_{rid}"
+                if f"tr_sonraki_{rid}" in st.session_state:
+                    st.session_state[anahtar] = st.session_state.pop(f"tr_sonraki_{rid}")
+                if anahtar not in st.session_state:
+                    ilk = next((k["id"] for k in sirali if k["id"] not in taslak), sirali[0]["id"])
+                    st.session_state[anahtar] = ilk
+                secili_kaynak = st.selectbox(
+                    "Konumu işaretlenecek kaynak",
+                    [k["id"] for k in sirali],
+                    format_func=lambda i: f"{no_of[i]} {'✅ işaretli' if i in taslak else '⬜ işaretsiz'}",
+                    key=anahtar,
+                )
+                secili_no = no_of.get(secili_kaynak)
+            else:
+                st.warning("⚠️ Bu alt grupta kaynak tanımlanmamış. Önce kaynak sayısını girin.")
+
+            liste = [
+                {"x": taslak[k["id"]][0], "y": taslak[k["id"]][1], "etiket": k["kaynak_no"]}
+                for k in sirali
+                if k["id"] in taslak
+            ]
+            goruntu = isaretleri_ciz(png, liste, vurgulu=secili_no, genislik=genislik, boyut=boyut)
+
+            if sirali and streamlit_image_coordinates is not None:
+                st.caption(
+                    "Resimde seçili kaynağın bulunduğu yere tıklayın. İşaret taslağa eklenir ve "
+                    "sıradaki işaretsiz kaynağa geçilir. Mavi işaret seçili kaynağı gösterir. "
+                    "Değişiklikler Kaydet'e basana kadar kaydedilmez."
+                )
+                tik = streamlit_image_coordinates(
+                    goruntu, key=f"tr_tik_{rid}", width=genislik, png_compression_level=3
+                )
+                if tik:
+                    tik_kimligi = (tik.get("x"), tik.get("y"), tik.get("unix_time"))
+                    if st.session_state.get(f"tr_son_tik_{rid}") != tik_kimligi:
+                        st.session_state[f"tr_son_tik_{rid}"] = tik_kimligi
+                        x = min(max(tik["x"] / tik["width"], 0.0), 1.0)
+                        y = min(max(tik["y"] / tik["height"], 0.0), 1.0)
+                        taslak[secili_kaynak] = (x, y)
+                        sirada = [k["id"] for k in sirali]
+                        sonrakiler = [
+                            i for i in sirada[sirada.index(secili_kaynak) + 1 :] if i not in taslak
+                        ] or [i for i in sirada if i not in taslak]
+                        st.session_state[f"tr_sonraki_{rid}"] = (
+                            sonrakiler[0] if sonrakiler else secili_kaynak
+                        )
+                        st.rerun()
+            else:
+                if streamlit_image_coordinates is None:
+                    st.warning(
+                        "İşaretleme kütüphanesi yüklü değil. requirements.txt dosyasına "
+                        "streamlit-image-coordinates satırını ekleyin."
+                    )
+                st.image(goruntu, width=genislik)
+
+            # ---- taslaktan işaret kaldır
+            if taslak:
+                with st.expander("İşaretleri kaldır"):
+                    kaldirilacak = st.multiselect(
+                        "Konumu kaldırılacak kaynaklar",
+                        [k["id"] for k in sirali if k["id"] in taslak],
+                        format_func=lambda i: no_of[i],
+                        key=f"tr_kaldir_{rid}",
+                    )
+                    if st.button("Seçili işaretleri kaldır", key=f"tr_kaldir_btn_{rid}"):
+                        if not kaldirilacak:
+                            st.error("En az bir kaynak seçin.")
+                        else:
+                            for k in kaldirilacak:
+                                taslak.pop(k, None)
+                            st.rerun()
+                    st.caption("Kaldırma da Kaydet'e basana kadar kaydedilmez.")
+
+            # ---- kaydet / vazgeç
+            degisen = {k: v for k, v in taslak.items() if k not in kayitli or not _ayni(v, kayitli[k])}
+            silinen = [k for k in kayitli if k not in taslak]
+            if degisen or silinen:
+                st.warning(
+                    f"⚠️ Kaydedilmemiş değişiklik var: {len(degisen)} işaret eklendi/taşındı, "
+                    f"{len(silinen)} işaret kaldırıldı."
+                )
+            else:
+                st.caption("Kaydedilmemiş değişiklik yok.")
+            b1, b2, _ = st.columns([1, 1, 3])
+            if b1.button("💾 Kaydet", type="primary", key=f"tr_kaydet_{rid}", disabled=not (degisen or silinen)):
                 try:
-                    sb().table("kaynak_isareti").upsert(
-                        {"birlesim_id": secili_kaynak, "resim_id": rid, "x": x, "y": y},
-                        on_conflict="birlesim_id",
-                    ).execute()
-                except Exception as e:
-                    st.error(f"İşaret kaydedilemedi: {hata_metni(e)}")
-                else:
-                    sirada = [k["id"] for k in sirali]
-                    sonrakiler = [
-                        i for i in sirada[sirada.index(secili_kaynak) + 1 :] if i not in isaretler
-                    ] or [i for i in sirada if i not in isaretler and i != secili_kaynak]
-                    st.session_state[f"tr_sonraki_{rid}"] = (
-                        sonrakiler[0] if sonrakiler else secili_kaynak
+                    if degisen:
+                        sb().table("kaynak_isareti").upsert(
+                            [
+                                {"birlesim_id": k, "resim_id": rid, "x": v[0], "y": v[1]}
+                                for k, v in degisen.items()
+                            ],
+                            on_conflict="birlesim_id",
+                        ).execute()
+                    if silinen:
+                        sb().table("kaynak_isareti").delete().in_("birlesim_id", silinen).eq(
+                            "resim_id", rid
+                        ).execute()
+                    st.session_state.pop(taslak_anahtari, None)
+                    st.session_state["tr_mesaj"] = (
+                        "success",
+                        f"Kaydedildi: {len(degisen)} işaret eklendi/güncellendi, {len(silinen)} işaret silindi.",
                     )
                     st.rerun()
-    else:
-        if yazabilir and streamlit_image_coordinates is None:
-            st.warning(
-                "İşaretleme kütüphanesi yüklü değil. requirements.txt dosyasına "
-                "streamlit-image-coordinates satırını ekleyin."
-            )
-        st.image(goruntu, width=genislik)
-
-    # ------------------------------------------------ durum tablosu
-    isaretli_sayi = sum(1 for k in sirali if k["id"] in isaretler)
-    st.markdown(f"**{isaretli_sayi} / {len(sirali)} kaynak bu resimde işaretli**")
-    if sirali and isaretli_sayi < len(sirali):
-        eksik_no = ", ".join(k["kaynak_no"] for k in sirali if k["id"] not in isaretler)
-        st.caption(f"İşaretlenmemiş kaynaklar: {eksik_no}")
-
-    if yazabilir and isaretler:
-        with st.expander("İşaretleri sil"):
-            silinecek = st.multiselect(
-                "Konumu silinecek kaynaklar",
-                [k["id"] for k in sirali if k["id"] in isaretler],
-                format_func=lambda i: no_of[i],
-                key=f"tr_sil_isaret_{rid}",
-            )
-            if st.button("Seçili işaretleri sil", key=f"tr_sil_isaret_btn_{rid}"):
-                if not silinecek:
-                    st.error("En az bir kaynak seçin.")
-                else:
-                    try:
-                        sb().table("kaynak_isareti").delete().in_("birlesim_id", silinecek).execute()
-                        st.session_state["tr_mesaj"] = ("success", f"{len(silinecek)} işaret silindi.")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Silinemedi: {hata_metni(e)}")
+                except Exception as e:
+                    st.error(f"Kaydedilemedi: {hata_metni(e)}")
+            if b2.button("Vazgeç", key=f"tr_vazgec_{rid}", disabled=not (degisen or silinen)):
+                st.session_state.pop(taslak_anahtari, None)
+                st.session_state["tr_mesaj"] = ("info", "Kaydedilmemiş değişiklikler atıldı.")
+                st.rerun()
 
     # ------------------------------------------------ arşiv: indirme, silme
     with st.expander("Arşiv: orijinal dosya ve resim silme"):
@@ -358,6 +451,7 @@ def teknik_resim_bolumu(g, kaynaklar, yazabilir):
                     sb().storage.from_(BUCKET).remove(yollar)
                     sb().table("teknik_resim").delete().eq("id", rid).execute()
                     st.session_state.get("tr_onbellek", {}).pop(resim["goruntu_yol"], None)
+                    st.session_state.pop(taslak_anahtari, None)
                     st.session_state["tr_mesaj"] = ("success", "Teknik resim silindi.")
                     st.rerun()
                 except Exception as e:
