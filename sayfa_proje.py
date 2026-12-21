@@ -6,6 +6,7 @@ import streamlit as st
 from ortak import oku, sb
 from testdurum import isik, ozet, ozet_metni, testleri_yukle
 from uyarilar import uyari_paneli
+from proje_sil import proje_sil_bolumu
 
 
 def hata_metni(e):
@@ -116,6 +117,7 @@ def ekran():
             }
         )
     st.dataframe(pd.DataFrame(satirlar), hide_index=True)
+        proje_sil_bolumu(veri, rol)
 
     # ------------------------------------------------------ proje yapısı
     st.subheader("Proje yapısı: üst kaynaklı komponentler ve alt kaynaklı gruplar")
