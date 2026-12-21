@@ -117,7 +117,7 @@ def ekran():
             }
         )
     st.dataframe(pd.DataFrame(satirlar), hide_index=True)
-        proje_sil_bolumu(veri, rol)
+    proje_sil_bolumu(veri, rol)
 
     # ------------------------------------------------------ proje yapısı
     st.subheader("Proje yapısı: üst kaynaklı komponentler ve alt kaynaklı gruplar")
