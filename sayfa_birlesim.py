@@ -4,9 +4,10 @@ import pandas as pd
 import streamlit as st
 
 from ortak import MEKANIZASYON_ADI, TUR_ADI, harita, oku, sb
+from teknik_resim import teknik_resim_bolumu
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_yukle
 from uyarilar import uyari_paneli
-from teknik_resim import teknik_resim_bolumu
+from varyant import sayfalar_halinde, uzunluk_toplami, varyant_baglari, varyant_gruplari
 
 KATEGORILER = ["kaynak_yontemi", "malzeme_cinsi", "robot_markasi", "makine_markasi"]
 
@@ -19,10 +20,6 @@ def bildir(tur, metin):
     """Mesajı saklayıp sayfayı yeniler; böylece tablolar güncel görünür."""
     st.session_state["harita_mesaj"] = (tur, metin)
     st.rerun()
-
-
-def baglari_oku(tablo):
-    return sb().table(tablo).select("*").execute().data
 
 
 def sira_no(k):
@@ -40,17 +37,15 @@ def deger_sec(secim, elle):
     return elle or secim
 
 
-def uzunluk_toplami(ks):
-    return sum(float(k["kaynak_uzunlugu_mm"]) for k in ks if k.get("kaynak_uzunlugu_mm") is not None)
-
-
 def ekran():
     st.header("Proje Kaynak Haritası")
     st.caption(
-        "TEST/DEMO sürümü. Sıra: proje → üst kaynaklı komponent → alt kaynaklı grup → kaynaklar. "
-        "Kaynak numaraları (W1, W2...) her alt grupta 1'den başlar. Kaynakları tikleyerek tek seferde "
-        "birden çok kaynağa aynı bilgiyi girebilirsiniz. Her kaynak tek bir WPS'e bağlıdır; WPQR, "
-        "o WPS'in dayanak WPQR'ından gelir. Test Nr yanındaki ışık: 🟢 OK, 🔴 NOK, 🟡 Yapılmadı."
+        "TEST/DEMO sürümü. Sıra: proje → varyant (üst kaynaklı komponent) → alt kaynaklı grup → "
+        "kaynaklar. Kaynak numaraları (W1, W2...) her alt grupta 1'den başlar. Varyantlar arasında "
+        "ortak alt gruplar (aynı kod) tek kayıttır: bir kez tanımlanır, her iki varyantta görünür. "
+        "Kaynakları tikleyerek tek seferde birden çok kaynağa aynı bilgiyi girebilirsiniz. Her kaynak "
+        "tek bir WPS'e bağlıdır; WPQR, o WPS'in dayanak WPQR'ından gelir. Test Nr yanındaki ışık: "
+        "🟢 OK, 🔴 NOK, 🟡 Yapılmadı."
     )
     rol = st.session_state["kullanici"]["rol"]
     yazabilir = rol in ("muhendis", "vekil")
@@ -69,7 +64,8 @@ def ekran():
         )
         wpqr_numaralari = harita("wpqr", lambda s: s["numara"])
         prosedur_wpqr = {
-            b["prosedur_id"]: b["wpqr_id"] for b in baglari_oku("prosedur_wpqr")
+            b["prosedur_id"]: b["wpqr_id"]
+            for b in sayfalar_halinde("prosedur_wpqr", ["prosedur_id", "wpqr_id"])
         }
     except Exception:
         st.error("Veriler okunamadı. Tablo izinlerini kontrol edin.")
@@ -113,12 +109,16 @@ def ekran():
                 .execute()
                 .data
             )
+        baglar = varyant_baglari([u["id"] for u in ustler])
         kaynaklar = sorted(
-            sb().table("birlesim").select("*").eq("proje_id", pid).execute().data,
+            sayfalar_halinde("birlesim", ["id"], {"proje_id": pid}),
             key=sira_anahtari,
         )
-        wps_baglari = {b["birlesim_id"]: b["prosedur_id"] for b in baglari_oku("birlesim_prosedur")}
-        per_baglari = baglari_oku("birlesim_personel")
+        wps_baglari = {
+            b["birlesim_id"]: b["prosedur_id"]
+            for b in sayfalar_halinde("birlesim_prosedur", ["birlesim_id", "prosedur_id"])
+        }
+        per_baglari = sayfalar_halinde("birlesim_personel", ["birlesim_id", "personel_id"])
     except Exception:
         st.error("Proje yapısı ve kaynaklar okunamadı. Tablo izinlerini kontrol edin.")
         return
@@ -131,18 +131,22 @@ def ekran():
         testler_kaynak = {}
         st.warning("Test bilgileri okunamadı.")
 
-    ust_adlari = {u["id"]: u["ad"] for u in ustler}
-    alt_ust = {x["id"]: x["ust_komponent_id"] for x in altlar}
+    ust_ad = {u["id"]: u["ad"] for u in ustler}
     alt_adlari = {x["id"]: x["ad"] for x in altlar}
+    # Aynı adlı farklı alt gruplar (örnek: Oturak o123 / Oturak o1234) karışmasın diye kod da yazılır
+    parca_adlari = {x["id"]: f"{x['ad']} ({x['kod']})" for x in altlar}
+    tum_gruplar = varyant_gruplari(ustler, altlar, baglar, 0)
+    grup_etiketleri = {x["id"]: x["_etiket"] for x in tum_gruplar}
+    kaynak_of_alt = {}
+    for k in kaynaklar:
+        kaynak_of_alt.setdefault(k.get("alt_komponent_id"), []).append(k)
+    grupsuz = kaynak_of_alt.get(None, [])
 
     def alt_etiketi(x):
         return f"{x['no']}-{x['ad']}-{x['kod']}"
 
-    grup_etiketleri = {
-        x["id"]: f"{ust_adlari[x['ust_komponent_id']]} › {alt_etiketi(x)}"
-        for x in sorted(altlar, key=lambda x: (x["ust_komponent_id"], x["no"]))
-    }
-    grupsuz = [k for k in kaynaklar if k.get("alt_komponent_id") is None]
+    def diger_varyantlar(x, uid):
+        return ", ".join(ust_ad.get(v, "?") for v in x["_varyantlar"] if v != uid)
 
     def personel_metni(k):
         ids = [x["personel_id"] for x in per_baglari if x["birlesim_id"] == k["id"]]
@@ -205,19 +209,41 @@ def ekran():
     m1.metric("Projedeki toplam kaynak sayısı", len(kaynaklar))
     m2.metric("Projedeki toplam kaynak uzunluğu (mm)", f"{uzunluk_toplami(kaynaklar):g}")
 
+    # ------------------------------------------- varyant bazlı özet
+    if ustler:
+        with st.expander("Varyant bazlı kaynak sayısı ve uzunluğu", expanded=len(ustler) > 1):
+            ozet_satirlari = []
+            for u in ustler:
+                gruplar = varyant_gruplari(ustler, altlar, baglar, u["id"])
+                ks = [k for g in gruplar for k in kaynak_of_alt.get(g["id"], [])]
+                ozet_satirlari.append(
+                    {
+                        "Varyant": f"{u['no']}. {u['ad']} ({u['kod']})",
+                        "Alt grup": len(gruplar),
+                        "Kaynak sayısı": len(ks),
+                        "Toplam kaynak uzunluğu (mm)": uzunluk_toplami(ks) or None,
+                    }
+                )
+            st.dataframe(pd.DataFrame(ozet_satirlari), hide_index=True)
+            st.caption(
+                "Ortak alt gruplar her varyantın toplamında ayrı ayrı sayılır; proje toplamında bir kez sayılır."
+            )
+
     # ------------------------------ projenin tüm alt gruplarını görüntüle
     tum_goster = st.checkbox(
-        "Bu projeye ait tüm alt grupları ve kaynakları görüntüle", key=f"h_tumgor_{pid}"
+        "Bu projeye ait tüm varyantları, alt grupları ve kaynakları görüntüle", key=f"h_tumgor_{pid}"
     )
     if tum_goster:
-        st.subheader("Projenin tüm alt grupları ve kaynak haritası")
+        st.subheader("Projenin tüm varyantları, alt grupları ve kaynak haritası")
         if not ustler and not grupsuz:
-            st.info("Bu projede henüz üst komponent ya da kaynak yok.")
+            st.info("Bu projede henüz varyant ya da kaynak yok.")
         for u in ustler:
             st.markdown(f"**{u['no']}. {u['ad']} — {u['kod']}**")
-            for x in sorted([a for a in altlar if a["ust_komponent_id"] == u["id"]], key=lambda a: a["no"]):
-                ks = [k for k in kaynaklar if k.get("alt_komponent_id") == x["id"]]
-                with st.expander(f"{alt_etiketi(x)} — {len(ks)} kaynak", expanded=True):
+            for x in varyant_gruplari(ustler, altlar, baglar, u["id"]):
+                ks = sorted(kaynak_of_alt.get(x["id"], []), key=sira_no)
+                with st.expander(
+                    f"{alt_etiketi(x)} — {len(ks)} kaynak · {uzunluk_toplami(ks):g} mm", expanded=True
+                ):
                     if ks:
                         st.dataframe(pd.DataFrame(ozellik_satirlari(ks)), hide_index=True)
                     else:
@@ -230,14 +256,14 @@ def ekran():
     ust_secenekleri = [u["id"] for u in ustler] + ([0] if grupsuz else [])
     if not ust_secenekleri:
         st.info(
-            "Bu projede henüz üst kaynaklı komponent yok. Projeler sayfasındaki "
-            "'Proje yapısı' bölümünden üst komponenti ve alt grupları tanımlayın."
+            "Bu projede henüz varyant (üst kaynaklı komponent) yok. Projeler sayfasındaki "
+            "'Proje yapısı' bölümünden varyantı ve alt grupları tanımlayın."
         )
         return
     ust_etiketleri = {u["id"]: f"{u['no']}. {u['ad']} — {u['kod']}" for u in ustler}
     ust_etiketleri[0] = "Grupsuz kaynaklar (eski kayıtlar)"
     uid = st.selectbox(
-        "Üst kaynaklı komponent",
+        "Varyant (üst kaynaklı komponent)",
         ust_secenekleri,
         format_func=lambda i: ust_etiketleri[i],
         key=f"h_ust_{pid}",
@@ -246,16 +272,12 @@ def ekran():
     # ----------------------------------------------- alt gruplar ve seçim
     g = None
     gid = None
+    bu_altlar = []
     if uid != 0:
-        bu_altlar = sorted(
-            [x for x in altlar if x["ust_komponent_id"] == uid], key=lambda x: x["no"]
-        )
+        bu_altlar = varyant_gruplari(ustler, altlar, baglar, uid)
         if not bu_altlar:
-            st.info("Bu üst komponentin alt grubu yok. Projeler sayfasından alt grup ekleyin.")
+            st.info("Bu varyantın alt grubu yok. Projeler sayfasından alt grup ekleyin.")
             return
-        kaynak_of_alt = {}
-        for k in kaynaklar:
-            kaynak_of_alt.setdefault(k.get("alt_komponent_id"), []).append(k)
         satirlar = []
         for x in bu_altlar:
             ks = kaynak_of_alt.get(x["id"], [])
@@ -265,8 +287,9 @@ def ekran():
                     "No": x["no"],
                     "Alt grup": x["ad"],
                     "Kod": x["kod"],
+                    "Ortak olduğu varyantlar": diger_varyantlar(x, uid),
                     "Kaynak sayısı": len(ks),
-                    "Toplam uzunluk (mm)": uzunluk_toplami(ks) or "",
+                    "Toplam uzunluk (mm)": uzunluk_toplami(ks) or None,
                     "Uyarı": "⚠️ Kaynak tanımlı değil" if not ks else "",
                     "Test durumu": isik(o),
                     "Test özeti": ozet_metni(o),
@@ -285,6 +308,11 @@ def ekran():
         hedef = sorted(kaynak_of_alt.get(gid, []), key=sira_no)
         baslik = alt_etiketi(g)
         anahtar = str(gid)
+        if g["_ortak"]:
+            st.info(
+                f"Bu alt grup ortaktır ({diger_varyantlar(g, uid)} varyantında da bulunur). Kaynakları "
+                "ve testleri tek kayıttır; burada yapılan değişiklik tüm varyantlarda geçerlidir."
+            )
     else:
         hedef = grupsuz
         baslik = "Grupsuz kaynaklar"
@@ -319,7 +347,7 @@ def ekran():
                             {
                                 "proje_id": pid,
                                 "alt_komponent_id": gid,
-                                "parca": g["ad"],
+                                "parca": parca_adlari[gid],
                                 "grup_ici_no": son_no + i + 1,
                                 "kaynak_no": f"W{son_no + i + 1}",
                             }
@@ -520,13 +548,13 @@ def ekran():
                             ]
                         ).execute()
                     if tasi:
-                        hedef_grup = [k for k in kaynaklar if k.get("alt_komponent_id") == tasi]
+                        hedef_grup = kaynak_of_alt.get(tasi, [])
                         sonraki = max([sira_no(k) for k in hedef_grup], default=0) + 1
                         for i, kid in enumerate(secili_idler):
                             sb().table("birlesim").update(
                                 {
                                     "alt_komponent_id": tasi,
-                                    "parca": alt_adlari[tasi],
+                                    "parca": parca_adlari[tasi],
                                     "kaynak_no": f"W{sonraki + i}",
                                     "grup_ici_no": sonraki + i,
                                 }
@@ -552,10 +580,11 @@ def ekran():
                 if sonuc:
                     bildir(*sonuc)
 
-    # ---------------------------------------------------------- harita
+    # ------------------------------------------------ teknik resim
     if g is not None:
-        teknik_resim_bolumu(g, hedef, yazabilir)   
-        
+        teknik_resim_bolumu(g, hedef, yazabilir)
+
+    # ---------------------------------------------------------- harita
     st.subheader(f"Kaynak haritası — {baslik}")
     h1, h2 = st.columns(2)
     h1.metric("Bu alt gruptaki kaynak sayısı", len(hedef))
@@ -564,15 +593,12 @@ def ekran():
         st.dataframe(pd.DataFrame(harita_satirlari(hedef)), hide_index=True)
 
     if uid != 0:
-        tum_kaynaklar = sorted(
-            [k for k in kaynaklar if alt_ust.get(k.get("alt_komponent_id")) == uid],
-            key=sira_anahtari,
-        )
-        with st.expander(f"Üst komponentin tüm kaynak haritası ({len(tum_kaynaklar)} kaynak)"):
+        tum_kaynaklar = [k for x in bu_altlar for k in sorted(kaynak_of_alt.get(x["id"], []), key=sira_no)]
+        with st.expander(f"Varyantın tüm kaynak haritası ({len(tum_kaynaklar)} kaynak)"):
             if tum_kaynaklar:
                 st.dataframe(
                     pd.DataFrame(harita_satirlari(tum_kaynaklar, grup_sutunu=True)),
                     hide_index=True,
                 )
             else:
-                st.info("Bu üst komponentte henüz kaynak yok.")
+                st.info("Bu varyantta henüz kaynak yok.")
