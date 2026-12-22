@@ -31,7 +31,17 @@ def sb():
 
 
 def oku(tablo):
-    return sb().table(tablo).select("*").order("id").execute().data
+    def oku(tablo):
+            satirlar = []
+    baslangic = 0
+    while True:
+        parca = (
+            sb().table(tablo).select("*").order("id").range(baslangic, baslangic + 999).execute().data
+        )
+        satirlar.extend(parca)
+        if len(parca) < 1000:
+            return satirlar
+        baslangic += 1000
 
 
 def harita(tablo, etiket):
