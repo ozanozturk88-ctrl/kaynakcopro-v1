@@ -1,30 +1,16 @@
-# Eksik tanım uyarıları: alt grubu girilmiş ama kaynakları tanımlanmamış projeler
+# Eksik tanım uyarıları: kaynağı tanımlanmamış alt gruplar ve eksik varyantlar
 
 import pandas as pd
 import streamlit as st
 
 from ortak import sb
+from varyant import sayfalar_halinde
 
 
 def kaynakli_alt_gruplar():
-    """Hiç değilse bir kaynağı olan alt grupların kimlikleri (1000'er satırlık sayfalarla okunur)."""
-    idler = set()
-    baslangic = 0
-    while True:
-        parca = (
-            sb()
-            .table("birlesim")
-            .select("alt_komponent_id")
-            .order("id")
-            .range(baslangic, baslangic + 999)
-            .execute()
-            .data
-        )
-        idler.update(k["alt_komponent_id"] for k in parca if k.get("alt_komponent_id") is not None)
-        if len(parca) < 1000:
-            break
-        baslangic += 1000
-    return idler
+    """Hiç değilse bir kaynağı olan alt grupların kimlikleri."""
+    satirlar = sayfalar_halinde("birlesim", ["id"])
+    return {k["alt_komponent_id"] for k in satirlar if k.get("alt_komponent_id") is not None}
 
 
 def eksik_kaynakli_gruplar(proje_id=None):
@@ -58,15 +44,59 @@ def eksik_kaynakli_gruplar(proje_id=None):
             {
                 "proje_id": u["proje_id"],
                 "Proje": f"{p.get('kod', '?')} — {p.get('ad', '')}",
-                "Üst komponent": f"{u['no']}. {u['ad']}",
+                "Varyant": f"{u['no']}. {u['ad']}",
                 "Alt grup": f"{x['no']}-{x['ad']}-{x['kod']}",
             }
         )
     return satirlar
 
 
+def eksik_varyantlar(proje_id=None):
+    """Beklenen varyant sayısından az varyant tanımlanmış projeleri listeler."""
+    sorgu = sb().table("proje").select("*")
+    if proje_id is not None:
+        sorgu = sorgu.eq("id", proje_id)
+    projeler = sorgu.execute().data
+    sayilar = {}
+    for u in sayfalar_halinde("ust_komponent", ["id"]):
+        sayilar[u["proje_id"]] = sayilar.get(u["proje_id"], 0) + 1
+    satirlar = []
+    for p in projeler:
+        beklenen = p.get("varyant_sayisi") or 1
+        tanimli = sayilar.get(p["id"], 0)
+        if tanimli < beklenen:
+            satirlar.append(
+                {
+                    "Proje": f"{p['kod']} — {p['ad']}",
+                    "Beklenen varyant": beklenen,
+                    "Tanımlı varyant": tanimli,
+                    "Eksik": beklenen - tanimli,
+                }
+            )
+    return satirlar
+
+
 def uyari_paneli(proje_id=None):
-    """Kaynağı tanımlanmamış alt grup varsa uyarı gösterir (proje_id verilirse yalnızca o proje)."""
+    """Eksik tanımlar varsa uyarı gösterir (proje_id verilirse yalnızca o proje)."""
+    try:
+        eksik_v = eksik_varyantlar(proje_id)
+    except Exception:
+        eksik_v = []
+    if eksik_v:
+        toplam = sum(s["Eksik"] for s in eksik_v)
+        if proje_id is None:
+            st.warning(
+                f"⚠️ {len(eksik_v)} projede toplam {toplam} varyant henüz tanımlanmamış. "
+                "Projeler sayfasındaki 'Proje yapısı' bölümünden varyantları ekleyin."
+            )
+        else:
+            st.warning(
+                f"⚠️ Bu proje {eksik_v[0]['Beklenen varyant']} varyantlı olarak tanımlandı; "
+                f"{eksik_v[0]['Tanımlı varyant']} varyant girilmiş."
+            )
+        with st.expander("Eksik varyantları göster"):
+            st.dataframe(pd.DataFrame(eksik_v), hide_index=True)
+
     try:
         satirlar = eksik_kaynakli_gruplar(proje_id)
     except Exception:
