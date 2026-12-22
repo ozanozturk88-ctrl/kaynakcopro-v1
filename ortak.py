@@ -31,8 +31,7 @@ def sb():
 
 
 def oku(tablo):
-    def oku(tablo):
-            satirlar = []
+    satirlar = []
     baslangic = 0
     while True:
         parca = (
