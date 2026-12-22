@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from ortak import harita, oku, sb
+from varyant import varyant_altlari
 
 DAYANAK_ADI = {
     "standart": "Standart",
@@ -351,9 +352,9 @@ def devreye_alma(projeler, yontemler, yontem_frekanslari, kullanicilar, rol):
     grup_etiketleri = {}
     if any(k.get("alt_komponent_id") is None for k in kaynaklar_tum):
         grup_etiketleri[0] = "Grupsuz kaynaklar (eski kayıtlar)"
-    for x in sorted(altlar, key=lambda x: (x["ust_komponent_id"], x["no"])):
+    for x in varyant_altlari(pid, ustler, altlar):
         grup_etiketleri[x["id"]] = (
-            f"{ust_adlari[x['ust_komponent_id']]} › {x['no']}-{x['ad']}-{x['kod']}"
+            x["_etiket"]
         )
     kaynak_numaralari = {k["id"]: kaynak_etiketi(k) for k in kaynaklar_tum}
 
