@@ -30,7 +30,7 @@ def sb():
     return st.session_state["sb"]
 
 
-
+def oku(tablo):
     def oku(tablo):
             satirlar = []
     baslangic = 0
