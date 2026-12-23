@@ -456,3 +456,133 @@ def teknik_resim_bolumu(g, kaynaklar, yazabilir):
                     st.rerun()
                 except Exception as e:
                     st.error(f"Silinemedi: {hata_metni(e)}")
+
+def proje_resimleri_goster(proje_id):
+    """Kaynakhaneye Genel Bakış: projenin teknik resimlerini kaynak işaretleriyle (salt okunur) gösterir."""
+    try:
+        ustler = sb().table("ust_komponent").select("id").eq("proje_id", proje_id).execute().data
+        if not ustler:
+            return
+        altlar = (
+            sb()
+            .table("alt_komponent")
+            .select("*")
+            .in_("ust_komponent_id", [u["id"] for u in ustler])
+            .execute()
+            .data
+        )
+        if not altlar:
+            return
+        resimler = (
+            sb()
+            .table("teknik_resim")
+            .select("*")
+            .in_("alt_komponent_id", [a["id"] for a in altlar])
+            .order("id")
+            .execute()
+            .data
+        )
+    except Exception:
+        return
+    st.markdown("**Teknik resimler (kaynak konumlarıyla)**")
+    if not resimler:
+        st.caption("Bu projede yüklenmiş teknik resim yok.")
+        return
+    if not st.checkbox(f"Teknik resimleri göster ({len(resimler)})", key=f"gb_resim_{proje_id}"):
+        return
+    alt_ad = {a["id"]: f"{a['ad']} ({a['kod']})" for a in altlar}
+    etiket = {
+        r["id"]: f"{alt_ad[r['alt_komponent_id']]} — {r['dosya_adi']}"
+        + (f" — rev. {r['revizyon']}" if r["revizyon"] else "")
+        for r in resimler
+    }
+    rid = st.selectbox(
+        "Teknik resim",
+        list(etiket.keys()),
+        format_func=lambda i: etiket[i],
+        key=f"gb_resim_sec_{proje_id}",
+    )
+    r = next(x for x in resimler if x["id"] == rid)
+    try:
+        png = resim_indir(r["goruntu_yol"])
+        kaynaklar = (
+            sb().table("birlesim").select("*").eq("alt_komponent_id", r["alt_komponent_id"]).execute().data
+        )
+        isaretler = {
+            i["birlesim_id"]: i
+            for i in sb().table("kaynak_isareti").select("*").eq("resim_id", rid).execute().data
+        }
+    except Exception as e:
+        st.error(f"Resim okunamadı: {hata_metni(e)}")
+        return
+    liste = [
+        {"x": float(isaretler[k["id"]]["x"]), "y": float(isaretler[k["id"]]["y"]), "etiket": k["kaynak_no"]}
+        for k in kaynaklar
+        if k["id"] in isaretler
+    ]
+    st.image(isaretleri_ciz(png, liste, genislik=1100), width=1100)
+    st.caption(f"{len(liste)} / {len(kaynaklar)} kaynak bu resimde işaretli.")def proje_resimleri_goster(proje_id):
+    """Kaynakhaneye Genel Bakış: projenin teknik resimlerini kaynak işaretleriyle (salt okunur) gösterir."""
+    try:
+        ustler = sb().table("ust_komponent").select("id").eq("proje_id", proje_id).execute().data
+        if not ustler:
+            return
+        altlar = (
+            sb()
+            .table("alt_komponent")
+            .select("*")
+            .in_("ust_komponent_id", [u["id"] for u in ustler])
+            .execute()
+            .data
+        )
+        if not altlar:
+            return
+        resimler = (
+            sb()
+            .table("teknik_resim")
+            .select("*")
+            .in_("alt_komponent_id", [a["id"] for a in altlar])
+            .order("id")
+            .execute()
+            .data
+        )
+    except Exception:
+        return
+    st.markdown("**Teknik resimler (kaynak konumlarıyla)**")
+    if not resimler:
+        st.caption("Bu projede yüklenmiş teknik resim yok.")
+        return
+    if not st.checkbox(f"Teknik resimleri göster ({len(resimler)})", key=f"gb_resim_{proje_id}"):
+        return
+    alt_ad = {a["id"]: f"{a['ad']} ({a['kod']})" for a in altlar}
+    etiket = {
+        r["id"]: f"{alt_ad[r['alt_komponent_id']]} — {r['dosya_adi']}"
+        + (f" — rev. {r['revizyon']}" if r["revizyon"] else "")
+        for r in resimler
+    }
+    rid = st.selectbox(
+        "Teknik resim",
+        list(etiket.keys()),
+        format_func=lambda i: etiket[i],
+        key=f"gb_resim_sec_{proje_id}",
+    )
+    r = next(x for x in resimler if x["id"] == rid)
+    try:
+        png = resim_indir(r["goruntu_yol"])
+        kaynaklar = (
+            sb().table("birlesim").select("*").eq("alt_komponent_id", r["alt_komponent_id"]).execute().data
+        )
+        isaretler = {
+            i["birlesim_id"]: i
+            for i in sb().table("kaynak_isareti").select("*").eq("resim_id", rid).execute().data
+        }
+    except Exception as e:
+        st.error(f"Resim okunamadı: {hata_metni(e)}")
+        return
+    liste = [
+        {"x": float(isaretler[k["id"]]["x"]), "y": float(isaretler[k["id"]]["y"]), "etiket": k["kaynak_no"]}
+        for k in kaynaklar
+        if k["id"] in isaretler
+    ]
+    st.image(isaretleri_ciz(png, liste, genislik=1100), width=1100)
+    st.caption(f"{len(liste)} / {len(kaynaklar)} kaynak bu resimde işaretli.")
