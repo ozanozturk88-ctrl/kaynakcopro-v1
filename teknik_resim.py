@@ -521,7 +521,8 @@ def proje_resimleri_goster(proje_id):
         if k["id"] in isaretler
     ]
     st.image(isaretleri_ciz(png, liste, genislik=1100), width=1100)
-    st.caption(f"{len(liste)} / {len(kaynaklar)} kaynak bu resimde işaretli.")def proje_resimleri_goster(proje_id):
+    st.caption(f"{len(liste)} / {len(kaynaklar)} kaynak bu resimde işaretli.")
+def proje_resimleri_goster(proje_id):
     """Kaynakhaneye Genel Bakış: projenin teknik resimlerini kaynak işaretleriyle (salt okunur) gösterir."""
     try:
         ustler = sb().table("ust_komponent").select("id").eq("proje_id", proje_id).execute().data
