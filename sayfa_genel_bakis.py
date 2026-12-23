@@ -9,6 +9,7 @@ import streamlit as st
 from ortak import MEKANIZASYON_ADI, TUR_ADI, sb
 from sayfa_prosedur import aralik
 from uyarilar import uyari_paneli
+from teknik_resim import proje_resimleri_goster
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_birlestir
 
 TABLOLAR = [
@@ -259,7 +260,7 @@ def proje_detayi(d, p):
     c[4].metric("WPQR", len(wpqrler))
     c[5].metric("Robot", len(robotlar))
     st.caption(ozet_metni(o))
-
+    proje_resimleri_goster(p["id"])
     st.markdown("**Kaynaklar**")
     if not ks:
         st.info("Bu projede henüz kaynak yok.")
