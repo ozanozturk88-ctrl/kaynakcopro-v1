@@ -42,7 +42,7 @@ def proje_sil_bolumu(projeler, rol):
             f"- {ozet['kaynak']} kaynak ve bunların WPS/personel atamaları\n"
             f"- {ozet['devreye_alma']} devreye alma testi (sonuçlarıyla), "
             f"{ozet['seri']} seri üretim plan satırı\n"
-            f"- {ozet['resim']} teknik resim (orijinal dosyalar dahil) ve resimlerdeki işaretler\n"
+                        f"- {ozet['resim']} teknik resim (orijinal dosyalar dahil) ve resimlerdeki işaretler\n"
             f"- {ozet.get('kitap', 0)} arşivlenmiş kaynak kitabı (PDF)"
         )
         st.caption(
