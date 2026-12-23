@@ -7,6 +7,7 @@ st.set_page_config(page_title="KaynakCoPro V1.0 (DEMO)", page_icon="🔧", layou
 
 import sayfa_birlesim
 import sayfa_genel_bakis
+import sayfa_kitap
 import sayfa_kullanici
 import sayfa_personel
 import sayfa_proje
@@ -25,6 +26,7 @@ SAYFALAR = {
     "WPQR dökümanları": sayfa_wpqr.ekran,
     "WQT ve Personel dökümanları": sayfa_personel.ekran,
     "Testler (Tahribatlı-Tahribatsız)": sayfa_testler.ekran,
+    "Kaynak Kitabı": sayfa_kitap.ekran,
     "Kullanıcılar": sayfa_kullanici.ekran,
     "Yedek Al": sayfa_yedek.ekran,
 }
@@ -66,6 +68,11 @@ MENU_BILGI = {
         "1. Mühendis: 'Test iste' ile testleri isteyin.\n2. İnspektör: sonucu girin (Tümünü seç ile toplu) ve onaya sunun.\n"
         "3. Mühendis: 'Onay bekleyen sonuçlar'dan açıklama yazarak onaylayın ya da reddedin.\n"
         "4. İnspektör: reddedilenleri '4. Reddedilenler' sekmesinde düzeltip yeniden sunar.",
+    ),
+    "Kaynak Kitabı": (
+        "Seçilen proje için PDF kaynak kitabı hazırlayın ve arşivleyin.",
+        "1. Proje (ve gerekirse varyant) seçin.\n2. 'Kaynak kitabını hazırla'ya basın; eksik noktaları kontrol edin.\n"
+        "3. PDF'i indirin ya da 'Arşive kaydet' ile revizyonlu kopyasını saklayın.",
     ),
     "Kullanıcılar": (
         "Kullanıcıları ve rollerini görüntüleyin.",
