@@ -142,7 +142,6 @@ def ekran():
                 "Alt grup": alt_sayisi.get(x["id"], 0),
                 "Kaynak": len(ks),
                 "Toplam uzunluk (mm)": uzunluk_toplami(ks) or None,
-                "Faz": x["faz"],
                 "Durum": x["durum"],
                 "Devreye alma testleri": isik(o),
                 "Test özeti": ozet_metni(o),
