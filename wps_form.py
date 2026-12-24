@@ -1,0 +1,339 @@
+# WPS formu: paso hesapları ve forma uygun Excel çıktısı.
+# Programda standart değeri yoktur; tüm değerleri (k dahil) kullanıcı girer.
+
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.drawing.image import Image as XLImage
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.xdr import XDRPositiveSize2D
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.units import pixels_to_EMU
+from PIL import Image
+
+# Paso tablosu: (anahtar, ekranda başlık, sayı mı)
+PASO_ALANLARI = [
+    ("ad", "Paso ve proses", False),
+    ("sinif", "Dolgu sınıfı", False),
+    ("ebat", "Tel çapı (mm)", True),
+    ("marka", "Dolgu markası", False),
+    ("akim_min", "Amper alt", True),
+    ("akim_max", "Amper üst", True),
+    ("gerilim_min", "Volt alt", True),
+    ("gerilim_max", "Volt üst", True),
+    ("akim_turu", "Akım türü / kutup", False),
+    ("hiz_min", "Hız alt (mm/dk)", True),
+    ("hiz_max", "Hız üst (mm/dk)", True),
+]
+EVET_HAYIR = ["Evet", "Hayır"]
+PASO_TIPI = ["Düz paso", "Dalgalı paso"]
+
+
+def isi_girdisi(paso, k):
+    """(alt, üst) kJ/mm. Alt: en düşük U,I ve en yüksek v; üst: tersi."""
+
+    def q(u, i, v):
+        if None in (k, u, i, v) or not v:
+            return None
+        return k * u * i * 60 / (v * 1000)
+
+    return (
+        q(paso.get("gerilim_min"), paso.get("akim_min"), paso.get("hiz_max")),
+        q(paso.get("gerilim_max"), paso.get("akim_max"), paso.get("hiz_min")),
+    )
+
+
+def genel_araliklar(pasolar):
+    """Tüm pasoların en düşük / en yüksek değerleri (prosedür tablosuna yazılır)."""
+    sonuc = {}
+    for alan, sutun_alt, sutun_ust in (
+        ("akim", "akim_min_a", "akim_max_a"),
+        ("gerilim", "gerilim_min_v", "gerilim_max_v"),
+        ("hiz", "hiz_min_mm_dk", "hiz_max_mm_dk"),
+    ):
+        altlar = [p[f"{alan}_min"] for p in pasolar if p.get(f"{alan}_min") is not None]
+        ustler = [p[f"{alan}_max"] for p in pasolar if p.get(f"{alan}_max") is not None]
+        sonuc[sutun_alt] = min(altlar) if altlar else None
+        sonuc[sutun_ust] = max(ustler) if ustler else None
+    return sonuc
+
+
+# ------------------------------------------------------------ Excel çıktısı
+INCE = Side(style="thin", color="000000")
+CERCEVE = Border(left=INCE, right=INCE, top=INCE, bottom=INCE)
+BANT = PatternFill("solid", fgColor="C6D9F1")
+GENISLIK = [30, 26, 23, 32, 11, 11, 9, 9, 22, 11, 11, 9, 9]
+
+
+def _sayi(x):
+    return "" if x is None else x
+
+
+class _Sayfa:
+    def __init__(self, ws):
+        self.ws = ws
+
+    def yaz(self, alan, deger="", kalin=False, boyut=10, sol=False, bant=False, bicim=None):
+        ws = self.ws
+        ilk = alan.split(":")[0]
+        hucre = ws[ilk]
+        hucre.value = deger
+        # Kullanıcı metni "=" ile başlasa bile formül sayılmasın
+        if isinstance(deger, str):
+            hucre.data_type = "s"
+        hucre.font = Font(name="Arial", size=boyut, bold=kalin)
+        hucre.alignment = Alignment(
+            horizontal="left" if sol else "center", vertical="center", wrap_text=True
+        )
+        if bicim:
+            hucre.number_format = bicim
+        araliklar = ws[alan] if ":" in alan else ((ws[alan],),)
+        for satir in araliklar:
+            for c in satir:
+                c.border = CERCEVE
+                if bant:
+                    c.fill = BANT
+        if ":" in alan:
+            ws.merge_cells(alan)
+
+    def resim(self, veri, sutun, sutun_sayisi, satir, satir_sayisi):
+        """Resmi verilen kutuya oranını bozmadan, ortalayarak yerleştirir."""
+        if not veri:
+            return
+        kutu_g = sum(GENISLIK[sutun : sutun + sutun_sayisi]) * 7
+        kutu_y = satir_sayisi * 20
+        g, y = Image.open(BytesIO(veri)).size
+        oran = min((kutu_g - 16) / g, (kutu_y - 16) / y)
+        g, y = int(g * oran), int(y * oran)
+        sol = (kutu_g - g) / 2
+        s = sutun
+        while sol >= GENISLIK[s] * 7:
+            sol -= GENISLIK[s] * 7
+            s += 1
+        ust = int((kutu_y - y) / 2)
+        resim = XLImage(BytesIO(veri))
+        resim.anchor = OneCellAnchor(
+            _from=AnchorMarker(
+                col=s,
+                colOff=pixels_to_EMU(int(sol)),
+                row=satir - 1 + ust // 20,
+                rowOff=pixels_to_EMU(ust % 20),
+            ),
+            ext=XDRPositiveSize2D(pixels_to_EMU(g), pixels_to_EMU(y)),
+        )
+        self.ws.add_image(resim)
+
+
+def excel_uret(v):
+    """v: prosedur, form, wpqr_no, k, cizim_agiz, cizim_sira (bayt), onaylayan."""
+    p, f = v["prosedur"], v["form"]
+    m = lambda anahtar: f.get(anahtar) or "N.A."
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "".join(c for c in p["numara"] if c not in "[]:*?/\\'")[:31] or "WPS"
+    for i, g in enumerate(GENISLIK, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = g
+    s = _Sayfa(ws)
+
+    s.yaz("A1:A3", "")
+    ek = {"Onaylandı": "", "Yürürlükte": "", "Geçersiz": " — GEÇERSİZ"}.get(
+        p["durum"], " — TASLAK (onaylanmamış)"
+    )
+    baslik = "WPS" if p["tur"] == "WPS" else "pWPS"
+    s.yaz(
+        "B1:M3",
+        f"{baslik}{ek}\nWELDING PROCEDURE SPECIFICATION acc. to EN ISO 15609-1",
+        kalin=True,
+        boyut=16,
+    )
+    s.yaz("A4:M4", "", bant=True)
+
+    bilgiler = [
+        ("Üretici / Manufacturer", f.get("uretici") or ""),
+        ("WPS No / Rev. No", f"{p['numara']} / {f.get('rev') or '0'}"),
+        ("WPQR No / Rev. No", v["wpqr_no"] or ""),
+        ("Malzeme / Material Specification", f.get("malzeme") or ""),
+        ("Malzeme Kapsam / Material Specification Range", f.get("malzeme_kapsam") or ""),
+        ("Kaynak Yöntemleri / Welding Process(es)", f.get("yontem") or ""),
+        ("Plaka veya Boru / Plate or Pipe", f.get("plaka_boru") or ""),
+        ("Boru Çapı / Pipe Diameter", m("boru_capi")),
+        ("Kalınlık Kapsamı (mm) / Thickness Range", f.get("kalinlik_metni") or ""),
+        ("Birleştirme Tipi / Joint Type", f.get("birlesim_tipi") or ""),
+        ("Kaynak Pozisyonu / Welding Position", f.get("pozisyon") or ""),
+    ]
+    r = 5
+    for etiket, deger in bilgiler:
+        s.yaz(f"A{r}:C{r}", etiket, kalin=True, sol=True)
+        s.yaz(f"D{r}:M{r}", deger)
+        if "\n" in str(deger):
+            ws.row_dimensions[r].height = 15 * (str(deger).count("\n") + 1)
+        r += 1
+
+    s.yaz(f"A16:M16", "Kaynak Hazırlık Detayları / Weld Preparation Details (sketch)", kalin=True, bant=True)
+    s.yaz("A17:D17", "Kaynak Ağzı / Joint Design", kalin=True)
+    s.yaz("E17:M17", "Kaynak Sırası / Welding Sequences", kalin=True)
+    s.yaz("A18:D37", "")
+    s.yaz("E18:M37", "")
+    s.resim(v.get("cizim_agiz"), 0, 4, 18, 20)
+    s.resim(v.get("cizim_sira"), 4, 9, 18, 20)
+
+    s.yaz("A38:M38", "Kaynak Parametreleri / Parameters", kalin=True, bant=True)
+    s.yaz("A39", "Paso ve Kaynak Prosesi", kalin=True)
+    s.yaz("A40", "Run and Welding Process")
+    s.yaz("B39:D39", "Dolgu Metali / Filler Metal", kalin=True)
+    for hucre, metin in (("B40", "Sınıf / Class"), ("C40", "Ebat / Size (mm)"), ("D40", "Marka / Trade Name")):
+        s.yaz(hucre, metin)
+    for alan, ust, alt in (
+        ("E:F", "Amper (A)", "Current"),
+        ("G:H", "Voltaj (V)", "Voltage"),
+        ("J:K", "Hız (mm/dk)", "Travel Speed (mm/min)"),
+        ("L:M", "Isı Girdisi (kJ/mm)", "Heat Input"),
+    ):
+        a, b = alan.split(":")
+        s.yaz(f"{a}39:{b}39", ust, kalin=True)
+        s.yaz(f"{a}40:{b}40", alt)
+    s.yaz("I39", "Akım Türü / Kutuplama", kalin=True)
+    s.yaz("I40", "Type of Current / Polarity")
+
+    r = 41
+    for paso in f.get("pasolar") or [{}]:
+        alt, ust = isi_girdisi(paso, v["k"])
+        sutunlar = [
+            paso.get("ad"), paso.get("sinif"), paso.get("ebat"), paso.get("marka"),
+            paso.get("akim_min"), paso.get("akim_max"),
+            paso.get("gerilim_min"), paso.get("gerilim_max"),
+            paso.get("akim_turu"), paso.get("hiz_min"), paso.get("hiz_max"),
+        ]
+        for i, deger in enumerate(sutunlar, start=1):
+            s.yaz(f"{get_column_letter(i)}{r}", _sayi(deger))
+        s.yaz(f"L{r}", _sayi(alt), bicim="0.00")
+        s.yaz(f"M{r}", _sayi(ust), bicim="0.00")
+        ws.row_dimensions[r].height = 30
+        r += 1
+
+    def satir(yukseklik=28):
+        nonlocal r
+        ws.row_dimensions[r].height = yukseklik
+        r += 1
+        return r - 1
+
+    def kutu(secili, metin):
+        return f"{'■' if secili else '□'}  {metin}"
+
+    n = satir(16)
+    s.yaz(f"A{n}:M{n}", "İlgili Bilgiler / Related Information", kalin=True, bant=True)
+    n = satir(16)
+    s.yaz(f"A{n}", "")
+    s.yaz(f"B{n}", "Shielding / Backing", kalin=True)
+    s.yaz(f"C{n}", "Sınıf / Class", kalin=True)
+    s.yaz(f"D{n}", "Marka Adı / Trade Name", kalin=True)
+    s.yaz(f"E{n}:M{n}", "")
+
+    # Gaz, flux ve tungsten: solda ürün, sağda paso bilgileri
+    def cift(sol_etiket, alt_satirlar, sag_etiket, sag_degerler):
+        ilk = satir()
+        son = satir()
+        s.yaz(f"A{ilk}:A{son}", sol_etiket, kalin=True)
+        for no, (b, c, d) in zip((ilk, son), alt_satirlar):
+            s.yaz(f"B{no}", b, sol=True)
+            s.yaz(f"C{no}", c)
+            s.yaz(f"D{no}", d)
+        s.yaz(f"E{ilk}:I{son}", sag_etiket, kalin=True)
+        if len(sag_degerler) == 1:
+            s.yaz(f"J{ilk}:M{son}", sag_degerler[0])
+        else:
+            s.yaz(f"J{ilk}:M{ilk}", sag_degerler[0], sol=True)
+            s.yaz(f"J{son}:M{son}", sag_degerler[1], sol=True)
+
+    tip = f.get("paso_tipi")
+    cift(
+        "Gaz Özellikleri\nDesignation Gas",
+        [
+            (kutu(bool(f.get("gaz_sinif")), "Koruma / Shielding"), m("gaz_sinif"), m("gaz_marka")),
+            (kutu(bool(f.get("altlik_gaz_sinif")), "Altlık / Backing"), m("altlik_gaz_sinif"), m("altlik_gaz_marka")),
+        ],
+        "Paso Özellikleri\nPass Information",
+        [kutu(tip == "Düz paso", "Düz Paso / Stringer Bead"), kutu(tip == "Dalgalı paso", "Dalgalı Paso / Weave Bead")],
+    )
+    cift(
+        "Flux Tipi\nFlux Type",
+        [
+            (kutu(bool(f.get("flux_sinif")), "Koruma / Shielding"), m("flux_sinif"), m("flux_marka")),
+            (kutu(False, "Altlık / Backing"), "N.A.", "N.A."),
+        ],
+        "Max Paso Genişliği (mm)\nMax Width of Run",
+        [m("paso_genisligi")],
+    )
+
+    def uclu(sol, b, c, d, sag, deger, yukseklik=36):
+        n = satir(yukseklik)
+        s.yaz(f"A{n}", sol, kalin=True)
+        if d is None:
+            s.yaz(f"B{n}", b)
+            s.yaz(f"C{n}:D{n}", c)
+        else:
+            s.yaz(f"B{n}", b)
+            s.yaz(f"C{n}", c)
+            s.yaz(f"D{n}", d)
+        s.yaz(f"E{n}:I{n}", sag, kalin=True)
+        s.yaz(f"J{n}:M{n}", deger)
+
+    def evet_hayir(anahtar):
+        deger = f.get(anahtar)
+        return f"{kutu(deger == 'Evet', 'Evet / Yes')}\n{kutu(deger == 'Hayır', 'Hayır / No')}"
+
+    uclu("Tungsten Elek. Tip / Ebat\nTungsten Elec. Type / Size", m("tungsten"), "N.A.", "N.A.",
+         "Tandem Teller Arası Mesafe (mm)\nDistance Between Wires", m("tel_mesafesi"))
+    uclu("Gaz Akış Debisi (lt/dk)\nGas Flow Rate (lt/min)", "", m("gaz_debisi"), None,
+         "Torç Açısı\nTorch Angle", m("torc_acisi"))
+    n = satir(10)
+    s.yaz(f"A{n}:M{n}", "", bant=True)
+    uclu("Arkadan Yarma\nBack Gouging", evet_hayir("arkadan_yarma"), m("arkadan_yarma_notu"), None,
+         "İş Parçasına Uzaklık\nDistance Contact Tube / Work Piece", m("uzaklik"))
+    uclu("Kök Destek Parçası\nBacking", evet_hayir("kok_destek"), m("kok_destek_notu"), None,
+         "Darbeli Akım Detayları\nPulse Welding Details", m("darbeli"))
+    uclu("Kaynak Ağzının Hazırlanması\nMethod of Prep. and Cleaning", "İşleme / Taşlama\nMachining / Grinding",
+         m("hazirlik"), None, "Plazma Kaynağı Detayları\nPlasma Welding Details", m("plazma"))
+    n = satir(10)
+    s.yaz(f"A{n}:M{n}", "", bant=True)
+
+    ilk, orta, son = satir(), satir(), satir()
+    s.yaz(f"A{ilk}:A{orta}", "Kaynak Sonrası Isıl İşlem\nPost Weld Heat Treatment", kalin=True)
+    for h, metin in (("B", "Time"), ("C", "Temperature"), ("D", "Method")):
+        s.yaz(f"{h}{ilk}", metin, kalin=True)
+    s.yaz(f"B{orta}", m("isil_sure"))
+    s.yaz(f"C{orta}", m("isil_sicaklik"))
+    s.yaz(f"D{orta}", m("isil_yontem"))
+    s.yaz(f"A{son}", "Isıtma ve Soğutma Derecesi\nHeating and Cooling Rates", kalin=True)
+    s.yaz(f"B{son}:D{son}", m("isitma_sogutma"))
+    for no, etiket, anahtar in (
+        (ilk, "Max. Pasolar Arası Sıcaklık\nMax Interpass Temp.", "pasolar_arasi"),
+        (orta, "Ön Isıtma Sıcaklığı\nPreheat Temp.", "on_isitma"),
+        (son, "Ana Malzeme Max Karbon Eşdeğeri\nBase Material Max. CEV", "cev"),
+    ):
+        s.yaz(f"E{no}:I{no}", etiket, kalin=True)
+        s.yaz(f"J{no}:M{no}", m(anahtar))
+
+    n = satir(75)
+    s.yaz(
+        f"A{n}:M{n}",
+        f"Approved by / Onay: {v.get('onaylayan') or ''}\nI.W.E. Dipl. No: {f.get('iwe_no') or ''}\n\nİmza / Signature:",
+        kalin=True,
+    )
+    n = satir(14)
+    ws[f"A{n}"] = "KaynakCoPro V1.0 — TEST/DEMO çıktısı"
+    ws[f"A{n}"].font = Font(name="Arial", size=8, italic=True)
+
+    ws.print_area = f"A1:M{n}"
+    ws.page_setup.paperSize = 9
+    ws.page_setup.orientation = "portrait"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.print_options.horizontalCentered = True
+    for kenar in ("left", "right", "top", "bottom"):
+        setattr(ws.page_margins, kenar, 0.3)
+    cikti = BytesIO()
+    wb.save(cikti)
+    return cikti.getvalue()
