@@ -6,11 +6,13 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from ortak import MEKANIZASYON_ADI, TUR_ADI, sb
+from ilerleme import proje_ilerlemesi, zaman_cizelgesi
+from ortak import MEKANIZASYON_ADI, TUR_ADI
 from sayfa_prosedur import aralik
 from uyarilar import uyari_paneli
 from teknik_resim import proje_resimleri_goster
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_birlestir
+from varyant import sayfalar_halinde
 
 TABLOLAR = [
     "proje",
@@ -27,7 +29,17 @@ TABLOLAR = [
     "test_yontemi",
     "test_plani",
     "test_sonucu",
+    "ust_komponent",
+    "alt_komponent",
+    "varyant_alt_komponent",
 ]
+# Kimlik sütunu olmayan bağlantı tablolarının okuma sıralaması
+SIRALAMA = {
+    "birlesim_prosedur": ["birlesim_id", "prosedur_id"],
+    "birlesim_personel": ["birlesim_id", "personel_id"],
+    "prosedur_wpqr": ["prosedur_id", "wpqr_id"],
+    "varyant_alt_komponent": ["ust_komponent_id", "alt_komponent_id"],
+}
 DURUMLAR = ["Taslak", "İncelemede", "Onaylandı", "Yürürlükte", "Geçersiz"]
 DAYANAK_ADI = {
     "standart": "Standart",
@@ -57,7 +69,7 @@ def grupla(satirlar, anahtar):
 
 
 def hazirla():
-    v = {t: sb().table(t).select("*").execute().data for t in TABLOLAR}
+    v = {t: sayfalar_halinde(t, SIRALAMA.get(t, ["id"])) for t in TABLOLAR}
     d = {}
     d["projeler"] = sorted(v["proje"], key=lambda p: p["kod"])
     d["proje"] = {p["id"]: p for p in v["proje"]}
@@ -91,7 +103,35 @@ def hazirla():
     d["testler"] = testleri_birlestir(v["test_plani"], v["test_sonucu"], yontem)
     d["test_of_proje"] = grupla(d["testler"], "proje_id")
     d["test_of_kaynak"] = grupla(d["testler"], "kaynak_id")
+    d["ilerleme"] = ilerlemeler(v)
     return d
+
+
+def ilerlemeler(v):
+    """Her proje için ilerleme yüzdesi ve aşamaları."""
+    ustler = grupla(v["ust_komponent"], "proje_id")
+    altlar = grupla(v["alt_komponent"], "ust_komponent_id")
+    kaynaklar = grupla(v["birlesim"], "proje_id")
+    planlar = grupla(v["test_plani"], "proje_id")
+    sonuclar = {s["plan_id"]: s for s in v["test_sonucu"]}
+    wpsli = {b["birlesim_id"] for b in v["birlesim_prosedur"]}
+    personelli = {b["birlesim_id"] for b in v["birlesim_personel"]}
+    sonuc = {}
+    for p in v["proje"]:
+        us = ustler.get(p["id"], [])
+        idler = {u["id"] for u in us}
+        sonuc[p["id"]] = proje_ilerlemesi(
+            p,
+            us,
+            [x for i in idler for x in altlar.get(i, [])],
+            [b for b in v["varyant_alt_komponent"] if b["ust_komponent_id"] in idler],
+            kaynaklar.get(p["id"], []),
+            wpsli,
+            personelli,
+            planlar.get(p["id"], []),
+            sonuclar,
+        )
+    return sonuc
 
 
 def personel_idleri(d, ks):
@@ -142,7 +182,7 @@ def personel_belge_durumu(belgeler):
     return en_kotu, (min(bitisler) if bitisler else None)
 
 
-def satir_sec(df, anahtar, etiket_sutunu):
+def satir_sec(df, anahtar, etiket_sutunu, sutunlar=None):
     """Tabloda satıra tıklayarak seçim yapılır. Eski Streamlit sürümlerinde listeden seçime düşer."""
     try:
         olay = st.dataframe(
@@ -150,6 +190,7 @@ def satir_sec(df, anahtar, etiket_sutunu):
             hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
+            column_config=sutunlar,
             key=f"tablo_{anahtar}",
         )
         secilen = olay.selection.rows
@@ -223,7 +264,7 @@ def sekme_projeler(d):
                 "Proje Kodu": p["kod"],
                 "Proje Adı": p["ad"],
                 "Müşteri": p["musteri"],
-                "Faz": p["faz"],
+                "İlerleme": d["ilerleme"][p["id"]]["yuzde"],
                 "Durum": p["durum"],
                 "Kaynak": len(ks),
                 "Personel": len(personel_idleri(d, ks)),
@@ -232,7 +273,16 @@ def sekme_projeler(d):
                 "Test durumu": isik(o),
             }
         )
-    idx = satir_sec(pd.DataFrame(satirlar), "proje", "Proje Kodu")
+    idx = satir_sec(
+        pd.DataFrame(satirlar),
+        "proje",
+        "Proje Kodu",
+        {
+            "İlerleme": st.column_config.ProgressColumn(
+                "İlerleme", min_value=0, max_value=100, format="%d%%"
+            )
+        },
+    )
     if idx is None:
         st.info("Ayrıntıyı görmek için tablodan bir projeye tıklayın.")
         return
@@ -242,7 +292,8 @@ def sekme_projeler(d):
 def proje_detayi(d, p):
     st.divider()
     st.subheader(f"{p['kod']} — {p['ad']}")
-    st.caption(f"Müşteri: {p['musteri'] or '-'} · Faz: {p['faz']} · Durum: {p['durum']}")
+    st.caption(f"Müşteri: {p['musteri'] or '-'} · Durum: {p['durum']}")
+    zaman_cizelgesi(d["ilerleme"][p["id"]])
 
     ks = d["kaynak_of_proje"].get(p["id"], [])
     ts = d["test_of_proje"].get(p["id"], [])
