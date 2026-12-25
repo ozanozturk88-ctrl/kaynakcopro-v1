@@ -25,6 +25,11 @@ input.h:not([readonly]):hover,textarea.h:not([readonly]):hover{background:#fffbe
 .cizim img{max-width:98%;max-height:320px}
 .cizim label{position:absolute;right:4px;bottom:4px;background:#eee;border:1px solid #999;padding:2px 8px;cursor:pointer;border-radius:3px}
 .hesap{background:#f6f6f6}
+.sl{position:relative;min-height:18px;padding:3px 12px 3px 2px}
+.sl span::after{content:""}
+.sl::after{content:"▾";position:absolute;right:2px;top:3px;color:#888;pointer-events:none}
+.sl select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.sl:focus-within{box-shadow:inset 0 0 0 2px #1a73e8}
 .arac td{border:0}
 </style></head><body>
 <div id="ust"></div>
@@ -39,14 +44,29 @@ const e=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;
 const ro=()=>kilitli?"readonly":"";
 const inp=(k,ek="")=>`<input class="h" data-k="${k}" value="${e(V.form[k])}" ${ro()} ${ek}>`;
 const alan=(k)=>`<textarea class="h" data-k="${k}" rows="${Math.max(1,String(V.form[k]??"").split("\n").length)}" ${ro()}>${e(V.form[k])}</textarea>`;
+// ---- açılır listeler: forma yalnızca değer yazılır, açıklama sadece listede görünür
+const elle=new Set();
+const norm=x=>{const s=String(x??"").replace(/\s/g,"").toUpperCase(),n=Number(s.replace(",","."));return s!==""&&!isNaN(n)?String(n):s};
+const liste=ad=>ad==="yontem"?A.listeler.yontem.map(y=>{const k=String(y).replace(/\s*\(.*?\)/g,"").trim();return [`${k}-${A.ek}`,""]}):A.listeler[ad];
+function secim(ad,deger,attr,id){
+  if(kilitli)return `<input class="h" value="${e(deger)}" readonly>`;
+  if(elle.has(id))return `<input class="h" ${attr} value="${e(deger)}">`;
+  const l=liste(ad),es=l.find(x=>norm(x[0])===norm(deger));
+  const secili=es?es[0]:(deger??"");
+  return `<div class="sl"><span>${e(secili)}</span><select class="sec" ${attr} data-id="${id}"><option value="">— seçilmedi —</option>${!es&&secili!==""?`<option value="${e(secili)}" selected>${e(secili)}</option>`:""}${l.map(x=>`<option value="${e(x[0])}" ${es===x?"selected":""}>${e(x[0])}${x[1]?" — "+e(x[1]):""}</option>`).join("")}<option value="__elle">✎ Elle yaz…</option></select></div>`;
+}
+const sc=(k,ad)=>secim(ad,V.form[k],`data-k="${k}"`,k);
+const PASO_LISTE={sinif:"sinif",ebat:"ebat",marka:"marka"};
 const et=(tr,en)=>`${tr}<br><i>${en}</i>`;
 const kutu=(k,deger,metin)=>{const s=deger===null?!!V.form[k]:V.form[k]===deger;return `<div class="kutu" data-kutu="${k}" data-deger="${deger===null?"":deger}">${s?"■":"□"} ${metin}</div>`};
 const sec=(id,liste,deger)=>`<select id="${id}" class="${id==="wpqr"?"h":""}" ${kilitli?"disabled":""}><option value="">— seçilmedi —</option>${liste.map(x=>`<option value="${x[0]}" ${x[0]===deger?"selected":""}>${e(x[1])}</option>`).join("")}</select>`;
 
 const PASO=["ad","sinif","ebat","marka","akim_min","akim_max","gerilim_min","gerilim_max","akim_turu","hiz_min","hiz_max"];
 const sayi=x=>{const n=parseFloat(String(x??"").replace(",","."));return isNaN(n)?null:n};
-function isi(p,u,i,v){const U=sayi(p[u]),I=sayi(p[i]),H=sayi(p[v]);if(A.k===null||U===null||I===null||!H)return"";return (A.k*U*I*60/(H*1000)).toFixed(2)}
-function pasoSatirlari(){return V.form.pasolar.map((p,r)=>`<tr>${PASO.map((a,c)=>`<td><input class="h" data-r="${r}" data-c="${c}" value="${e(p[a])}" ${ro()}></td>`).join("")}<td class="hesap" id="q1_${r}">${isi(p,"gerilim_min","akim_min","hiz_max")}</td><td class="hesap" id="q2_${r}">${isi(p,"gerilim_max","akim_max","hiz_min")}</td></tr>`).join("")}
+// Q = k·U·I / (v·1000), v mm/sn. Tek değer girildiyse iki uçta da o kullanılır.
+function isi(p,u,i,v){const al=(a)=>{const b=a.endsWith("_min")?a.replace("_min","_max"):a.replace("_max","_min");return sayi(p[a])??sayi(p[b])};
+  const U=al(u),I=al(i),H=al(v);if(A.k===null||A.k===undefined||U===null||I===null||!H)return"";return (A.k*U*I/(H*1000)).toFixed(2)}
+function pasoSatirlari(){return V.form.pasolar.map((p,r)=>`<tr>${PASO.map((a,c)=>`<td>${PASO_LISTE[a]?secim(PASO_LISTE[a],p[a],`data-r="${r}" data-c="${c}"`,`p${r}_${c}`):`<input class="h" data-r="${r}" data-c="${c}" value="${e(p[a])}" ${ro()}>`}</td>`).join("")}<td class="hesap" id="q1_${r}">${isi(p,"gerilim_min","akim_min","hiz_max")}</td><td class="hesap" id="q2_${r}">${isi(p,"gerilim_max","akim_max","hiz_min")}</td></tr>`).join("")}
 
 function cizimTd(k,span){const v=resimler[k]||A.resimler[k];return `<td colspan="${span}" class="cizim">${v?`<img src="${v}">`:'<span style="color:#888">Çizim yok</span>'}${kilitli?"":`<label>Resim ekle / değiştir<input type="file" accept="image/*" data-resim="${k}" hidden></label>`}</td>`}
 
@@ -62,22 +82,22 @@ function ciz(){
   h+=bilgi("WPQR No","Rev. No",sec("wpqr",A.wpqrlar,V.wpqr_id));
   h+=bilgi("Malzeme","Material Specification",inp("malzeme"));
   h+=bilgi("Malzeme Kapsam","Material Specification Range",inp("malzeme_kapsam"));
-  h+=bilgi("Kaynak Yöntemleri","Welding Process(es)",inp("yontem"));
+  h+=bilgi("Kaynak Yöntemleri","Welding Process(es)",sc("yontem","yontem"));
   h+=bilgi("Plaka veya Boru","Plate or Pipe",inp("plaka_boru"));
   h+=bilgi("Boru Çapı","Pipe Diameter",inp("boru_capi"));
   h+=bilgi("Kalınlık Kapsamı (mm)","Thickness Range",alan("kalinlik_metni"));
-  h+=bilgi("Birleştirme tipi","Joint type",inp("birlesim_tipi"));
-  h+=bilgi("Kaynak Pozisyonu","Welding Position",inp("pozisyon"));
+  h+=bilgi("Birleştirme tipi","Joint type",sc("birlesim_tipi","birlesim_tipi"));
+  h+=bilgi("Kaynak Pozisyonu","Welding Position",sc("pozisyon","pozisyon"));
   h+=`<tr><td class="bant" colspan="13">Kaynak Hazırlık Detayları<i>/Weld Preparation Details (sketch)</i></td></tr>`;
   h+=`<tr><td class="b" colspan="4">Kaynak Ağzı<i>/Joint Design</i></td><td class="b" colspan="9">Kaynak Sırası<i>/Welding Sequences</i></td></tr><tr>${cizimTd("cizim_agiz",4)}${cizimTd("cizim_sira",9)}</tr>`;
   h+=`<tr><td class="bant" colspan="13">Kaynak Parametreleri<i>/Parameters</i></td></tr>`;
-  h+=`<tr><td class="b">Paso ve Kaynak Prosesi</td><td class="b" colspan="3">Dolgu Metali<i>/Filler Metal</i></td><td class="b" colspan="2">Amper (A)</td><td class="b" colspan="2">Voltaj (V)</td><td class="b">Akım Türü/Kutuplama</td><td class="b" colspan="2">Hız (mm/dk)</td><td class="b" colspan="2">Isı Girdisi (kJ/mm)</td></tr>`;
-  h+=`<tr><td><i>Run and Welding Process</i></td><td><i>Sınıf/Class</i></td><td><i>Ebat/Size (mm)</i></td><td><i>Marka/Trade Name</i></td><td colspan="2"><i>Current</i></td><td colspan="2"><i>Voltage</i></td><td><i>Type of Current/Polarity</i></td><td colspan="2"><i>Travel Speed (mm/min)</i></td><td colspan="2"><i>Heat Input</i></td></tr>`;
+  h+=`<tr><td class="b">Paso ve Kaynak Prosesi</td><td class="b" colspan="3">Dolgu Metali<i>/Filler Metal</i></td><td class="b" colspan="2">Amper (A)</td><td class="b" colspan="2">Voltaj (V)</td><td class="b">Akım Türü/Kutuplama</td><td class="b" colspan="2">Hız (mm/sn)</td><td class="b" colspan="2">Isı Girdisi (kJ/mm)</td></tr>`;
+  h+=`<tr><td><i>Run and Welding Process</i></td><td><i>Sınıf/Class</i></td><td><i>Ebat/Size (mm)</i></td><td><i>Marka/Trade Name</i></td><td colspan="2"><i>Current</i></td><td colspan="2"><i>Voltage</i></td><td><i>Type of Current/Polarity</i></td><td colspan="2"><i>Travel Speed (mm/s)</i></td><td colspan="2"><i>Heat Input</i></td></tr>`;
   h+=pasoSatirlari();
   h+=`<tr><td class="bant" colspan="13">İlgili Bilgiler<i>/Related Information</i></td></tr>`;
   h+=`<tr><td></td><td class="b">Shielding/Backing</td><td class="b">Sınıf/Class</td><td class="b">Marka Adı/Trade Name</td><td colspan="9"></td></tr>`;
-  h+=`<tr><td class="b" rowspan="2">${et("Gaz Özellikleri","Designation Gas")}</td><td>${kutu("gaz_koruma_sec",null,"Koruma/Shielding")}</td><td>${inp("gaz_sinif")}</td><td>${inp("gaz_marka")}</td><td class="b" colspan="5" rowspan="2">${et("Paso Özellikleri","Pass Information")}</td><td colspan="4">${kutu("paso_tipi","Düz paso","Düz Paso/Stringer Bead")}</td></tr>`;
-  h+=`<tr><td>${kutu("gaz_altlik_sec",null,"Altlık/Backing")}</td><td>${inp("altlik_gaz_sinif")}</td><td>${inp("altlik_gaz_marka")}</td><td colspan="4">${kutu("paso_tipi","Dalgalı paso","Dalgalı Paso/Weave Bead")}</td></tr>`;
+  h+=`<tr><td class="b" rowspan="2">${et("Gaz Özellikleri","Designation Gas")}</td><td>${kutu("gaz_koruma_sec",null,"Koruma/Shielding")}</td><td>${sc("gaz_sinif","gaz")}</td><td>${inp("gaz_marka")}</td><td class="b" colspan="5" rowspan="2">${et("Paso Özellikleri","Pass Information")}</td><td colspan="4">${kutu("paso_tipi","Düz paso","Düz Paso/Stringer Bead")}</td></tr>`;
+  h+=`<tr><td>${kutu("gaz_altlik_sec",null,"Altlık/Backing")}</td><td>${sc("altlik_gaz_sinif","gaz")}</td><td>${inp("altlik_gaz_marka")}</td><td colspan="4">${kutu("paso_tipi","Dalgalı paso","Dalgalı Paso/Weave Bead")}</td></tr>`;
   h+=`<tr><td class="b" rowspan="2">${et("Flux Tipi","Flux Type")}</td><td>${kutu("flux_koruma_sec",null,"Koruma/Shielding")}</td><td>${inp("flux_sinif")}</td><td>${inp("flux_marka")}</td><td class="b" colspan="5" rowspan="2">${et("Max Paso Genişliği (mm)","Max Width Of Run")}</td><td colspan="4" rowspan="2">${inp("paso_genisligi")}</td></tr>`;
   h+=`<tr><td>${kutu("flux_altlik_sec",null,"Altlık/Backing")}</td><td></td><td></td></tr>`;
   h+=`<tr><td class="b">${et("Tungsten Elek. Tip / Ebat","Tungsten Elec. type/size")}</td><td colspan="3">${inp("tungsten")}</td>${sag("Tandem teller arası mesafe (mm)","Distance between wires","tel_mesafesi")}</tr>`;
@@ -126,6 +146,12 @@ function yaz(el,deger){
   degisti();
 }
 document.addEventListener("input",ev=>{if(ev.target.matches(".h[data-k],.h[data-r]"))yaz(ev.target,ev.target.value)});
+document.addEventListener("change",ev=>{
+  const s=ev.target;if(!s.matches("select.sec"))return;
+  if(s.value==="__elle"){const id=s.dataset.id,sec=s.dataset.k?`input[data-k="${s.dataset.k}"]`:`input[data-r="${s.dataset.r}"][data-c="${s.dataset.c}"]`;
+    elle.add(id);ciz();const i=document.querySelector(sec);if(i){i.focus();i.select()}return}
+  yaz(s,s.value);s.parentNode.querySelector("span").textContent=s.value;
+});
 document.addEventListener("click",ev=>{
   const k=ev.target.closest("[data-kutu]");if(!k||kilitli)return;
   const a=k.dataset.kutu,d=k.dataset.deger;
@@ -166,7 +192,9 @@ addEventListener("resize",yukseklik);
 addEventListener("message",ev=>{
   if(ev.data.type!=="streamlit:render")return;
   const a=ev.data.args;
-  if(a.anahtar===anahtar){yukseklik();return}   // yazılanlar korunur
+  if(a.anahtar===anahtar){   // yazılanlar korunur; yalnızca k değiştiyse hesap yenilenir
+    if(A.k!==a.k){A.k=a.k;ciz()}else yukseklik();return}
+  elle.clear();
   anahtar=a.anahtar;A=a;kilitli=a.kilitli;resimler={};kirli=false;
   V={form:JSON.parse(JSON.stringify(a.form)),tur:a.tur,wpqr_id:a.wpqr_id,malzeme_id:a.malzeme_id,kal_min:a.kal_min,kal_max:a.kal_max};
   if(!V.form.pasolar||!V.form.pasolar.length)V.form.pasolar=[{}];
