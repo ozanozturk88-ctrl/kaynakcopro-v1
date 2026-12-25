@@ -178,7 +178,7 @@ def excel_uret(v):
 
     bilgiler = [
         ("Üretici / Manufacturer", f.get("uretici") or ""),
-        ("WPS No / Rev. No", f"{p['numara']} / {f.get('rev') or '0'}"),
+        ("WPS No / Rev. No", f"{f.get('numara_goster') or p['numara']} / {f.get('rev') or '0'}"),
         ("WPQR No / Rev. No", v["wpqr_no"] or ""),
         ("Malzeme / Material Specification", f.get("malzeme") or ""),
         ("Malzeme Kapsam / Material Specification Range", f.get("malzeme_kapsam") or ""),

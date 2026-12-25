@@ -197,7 +197,7 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
     baslangic = form_mm_sn(baslangic)
     gelen = wps_editor(
         anahtar=f"{p['id']}_{ver}_{p['durum']}",
-        numara=p["numara"],
+        numara=gorunen_numara(p),
         tur=p["tur"],
         form=baslangic,
         kilitli=kilitli,
@@ -474,7 +474,7 @@ def yeni_prosedur(prosedurler):
             ):
                 kayit[alan] = eski.get(alan)
             kayit["form"] = {
-                k: v for k, v in (eski.get("form") or {}).items() if k not in ("rev", "iwe_no", "asil_dosya")
+                k: v for k, v in (eski.get("form") or {}).items() if k not in ("rev", "iwe_no", "asil_dosya", "numara_goster", "revizyon_gerekcesi")
             }
         try:
             yeni = sb().table("prosedur").insert(kayit).execute().data[0]
@@ -508,6 +508,98 @@ def durum_paneli(p, yazabilir):
         st.error(f"Geçiş yapılamadı: {hata_metni(e)}")
         return
     bildir(f"{p['numara']}: durum '{hedef}' oldu.")
+
+
+def gorunen_numara(p):
+    return (p.get("form") or {}).get("numara_goster") or p["numara"]
+
+
+def revizyon_bolumu(p, prosedurler, wpqr_id):
+    """Kilitli bir prosedürden yeni Taslak revizyon açar; eskisi aynen kalır."""
+    form = p.get("form") or {}
+    temel = gorunen_numara(p)
+    kayitli = {x["numara"] for x in prosedurler}
+    eski_rev = str(form.get("rev") or "0").strip()
+    no = int(eski_rev) + 1 if eski_rev.isdigit() else 1
+    while f"{temel}-R{no}" in kayitli:
+        no += 1
+    st.info(
+        f"Bu prosedür '{p['durum']}' durumunda, form kilitli. Değiştirmek için yeni revizyon açın; "
+        "bu kayıt aynen saklanır."
+    )
+    with st.form(f"revizyon_{p['id']}"):
+        gerekce = st.text_input("Revizyon gerekçesi (zorunlu)")
+        ac = st.form_submit_button(f"Rev. {no} olarak yeni Taslak aç")
+    if not ac:
+        return
+    if not gerekce.strip():
+        st.error("Revizyon gerekçesi zorunludur.")
+        return
+    yeni_form = {k: v for k, v in form.items() if k not in ("iwe_no", "asil_dosya")}
+    yeni_form.update(numara_goster=temel, rev=str(no), revizyon_gerekcesi=gerekce.strip())
+    kayit = {
+        a: p.get(a)
+        for a in (
+            "tur", "mekanizasyon", "malzeme_grubu_id", "dolgu_malzemesi_id", "koruma_gazi_id",
+            "kalinlik_min_mm", "kalinlik_max_mm", "akim_min_a", "akim_max_a",
+            "gerilim_min_v", "gerilim_max_v", "hiz_min_mm_dk", "hiz_max_mm_dk",
+        )
+    }
+    kayit.update(numara=f"{temel}-R{no}", form=yeni_form)
+    try:
+        yeni = sb().table("prosedur").insert(kayit).execute().data[0]
+        if wpqr_id is not None:
+            sb().table("prosedur_wpqr").insert({"prosedur_id": yeni["id"], "wpqr_id": wpqr_id}).execute()
+    except Exception as e:
+        st.error(f"Revizyon açılamadı: {hata_metni(e)}")
+        return
+    # Açılır listenin seçimi, liste çizilmeden önce (sonraki turda) değiştirilir
+    st.session_state["wps_sonraki"] = yeni["id"]
+    bildir(f"{temel} Rev. {no} açıldı (Taslak).")
+
+
+def sil_bolumu(p, prosedurler):
+    """Yürürlüğe girmemiş ve kaynağa bağlanmamış prosedürü siler (yalnızca mühendis)."""
+    if st.session_state["kullanici"]["rol"] != "muhendis":
+        return
+    if not st.toggle("🗑️ Bu prosedürü silmek istiyorum", key=f"wps_sil_ac_{p['id']}"):
+        return
+    with st.container(border=True):
+        if p["durum"] not in ("Taslak", "İncelemede", "Onaylandı"):
+            st.info("Yürürlüğe girmiş prosedür silinemez.")
+            return
+        bagli = sb().table("birlesim_prosedur").select("*").eq("prosedur_id", p["id"]).execute().data
+        if bagli:
+            st.info(f"Bu prosedür projelerde {len(bagli)} kaynağa bağlı; silinemez.")
+            return
+        st.warning(f"{p['numara']} kalıcı olarak silinecek. Bu işlem geri alınamaz.")
+        with st.form(f"wps_sil_form_{p['id']}"):
+            gerekce = st.text_input("Silme gerekçesi (zorunlu)")
+            onay = st.checkbox("Silmek istediğimi onaylıyorum")
+            sil = st.form_submit_button("Kalıcı olarak sil")
+        if not sil:
+            return
+        if not (onay and gerekce.strip()):
+            st.error("Gerekçe yazın ve onay kutusunu işaretleyin.")
+            return
+        try:
+            sb().rpc("prosedur_sil", {"p_id": str(p["id"]), "p_gerekce": gerekce.strip()}).execute()
+        except Exception as e:
+            st.error(f"Silinemedi (wps_duzeltme.sql çalıştırıldı mı?): {hata_metni(e)}")
+            return
+        # Başka revizyonların da kullandığı çizimler korunur
+        anahtarlar = ("cizim_agiz", "cizim_sira", "asil_dosya")
+        kullanilan = {
+            (x.get("form") or {}).get(a) for x in prosedurler if x["id"] != p["id"] for a in anahtarlar
+        }
+        yollar = [(p.get("form") or {}).get(a) for a in anahtarlar]
+        yollar = [y for y in yollar if y and y not in kullanilan]
+        if yollar:
+            try:
+                sb().storage.from_(BUCKET).remove(yollar)
+            except Exception:
+                pass  # kayıt silindi; artık dosya depoda kalsa da kullanılmaz
+        bildir(f"{p['numara']} silindi.")
 
 
 def cikti_bolumu(p, form, wpqr_no, k):
@@ -590,7 +682,7 @@ def ekran():
         pd.DataFrame(
             [
                 {
-                    "Numara": p["numara"],
+                    "Numara": gorunen_numara(p),
                     "Rev": (p["form"] or {}).get("rev") or "0",
                     "Tür": p["tur"],
                     "Mekanizasyon": MEKANIZASYON_ADI.get(p["mekanizasyon"], p["mekanizasyon"]),
@@ -609,6 +701,9 @@ def ekran():
 
     st.subheader("WPS formu")
     etiketler = {p["id"]: f"{p['numara']} ({p['tur']}) — {p['durum']}" for p in prosedurler}
+    sonraki = st.session_state.pop("wps_sonraki", None)
+    if sonraki in etiketler:
+        st.session_state["wps_secili"] = sonraki
     if st.session_state.get("wps_secili") not in etiketler:
         st.session_state.pop("wps_secili", None)
     pid = st.selectbox(
@@ -619,10 +714,15 @@ def ekran():
     wpqr_id = baglar.get(pid)
     kilitli = not yazabilir or p["durum"] != "Taslak"
     if p["durum"] != "Taslak":
-        st.info("Bu prosedür Taslak durumunda değil; form kilitli. Değişiklik için kopyasından yeni bir revizyon oluşturun.")
+        if yazabilir:
+            revizyon_bolumu(p, prosedurler, wpqr_id)
+        else:
+            st.info("Bu prosedür Taslak durumunda değil; form kilitli.")
 
     if k is None:
         st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
     form_duzenle(p, form, (malzemeler, wpqr_adlari), wpqr_id, k, kilitli)
     durum_paneli(p, yazabilir)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
+    if yazabilir:
+        sil_bolumu(p, prosedurler)
