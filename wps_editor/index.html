@@ -1,1 +1,176 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:Arial,sans-serif;background:transparent}
+#ust{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#f1f3f4;border:1px solid #ccc;padding:6px;font-size:12px;color:#000;position:sticky;top:0;z-index:5}
+#ust select,#ust input{font-size:12px}
+#ust input{width:70px}
+button{cursor:pointer;font-size:12px;padding:4px 10px}
+#kaydet{background:#1e7e34;color:#fff;border:0;border-radius:3px;font-size:13px}
+#kaydet:disabled{background:#999}
+#durum{margin-left:auto;font-weight:bold}
+#kaydir{overflow-x:auto}
+table{border-collapse:collapse;table-layout:fixed;width:100%;min-width:980px;background:#fff;color:#000;font-size:11px}
+td{border:1px solid #000;padding:0;text-align:center;vertical-align:middle;overflow:hidden}
+td.l{text-align:left;font-weight:bold;padding:2px 3px}
+td.b{font-weight:bold;padding:2px}
+td.bant{background:#c6d9f1;font-weight:bold;height:16px}
+td.baslik{font-size:19px;font-weight:bold;padding:6px}
+td i{font-weight:normal}
+input.h,textarea.h,select.h{width:100%;box-sizing:border-box;border:0;background:transparent;text-align:center;font:inherit;color:#000;padding:3px 1px;outline:none;resize:none}
+.h:focus{box-shadow:inset 0 0 0 2px #1a73e8;background:#fff}
+input.h:not([readonly]):hover,textarea.h:not([readonly]):hover{background:#fffbe6}
+.kutu{cursor:pointer;user-select:none;text-align:left;padding:2px 4px;white-space:nowrap}
+.cizim{height:330px;position:relative}
+.cizim img{max-width:98%;max-height:320px}
+.cizim label{position:absolute;right:4px;bottom:4px;background:#eee;border:1px solid #999;padding:2px 8px;cursor:pointer;border-radius:3px}
+.hesap{background:#f6f6f6}
+.arac td{border:0}
+</style></head><body>
+<div id="ust"></div>
+<div id="kaydir"><table id="t"></table></div>
+<div style="margin:4px 0" id="pasoarac"></div>
+<script>
+"use strict";
+let A=null, V=null, kilitli=false, resimler={}, kirli=false, anahtar=null;
+const gonder=(type,data)=>parent.postMessage(Object.assign({isStreamlitMessage:true,type},data),"*");
+const yukseklik=()=>gonder("streamlit:setFrameHeight",{height:document.body.scrollHeight+10});
+const e=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ro=()=>kilitli?"readonly":"";
+const inp=(k,ek="")=>`<input class="h" data-k="${k}" value="${e(V.form[k])}" ${ro()} ${ek}>`;
+const alan=(k)=>`<textarea class="h" data-k="${k}" rows="${Math.max(1,String(V.form[k]??"").split("\n").length)}" ${ro()}>${e(V.form[k])}</textarea>`;
+const et=(tr,en)=>`${tr}<br><i>${en}</i>`;
+const kutu=(k,deger,metin)=>{const s=deger===null?!!V.form[k]:V.form[k]===deger;return `<div class="kutu" data-kutu="${k}" data-deger="${deger===null?"":deger}">${s?"■":"□"} ${metin}</div>`};
+const sec=(id,liste,deger)=>`<select id="${id}" class="${id==="wpqr"?"h":""}" ${kilitli?"disabled":""}><option value="">— seçilmedi —</option>${liste.map(x=>`<option value="${x[0]}" ${x[0]===deger?"selected":""}>${e(x[1])}</option>`).join("")}</select>`;
 
+const PASO=["ad","sinif","ebat","marka","akim_min","akim_max","gerilim_min","gerilim_max","akim_turu","hiz_min","hiz_max"];
+const sayi=x=>{const n=parseFloat(String(x??"").replace(",","."));return isNaN(n)?null:n};
+function isi(p,u,i,v){const U=sayi(p[u]),I=sayi(p[i]),H=sayi(p[v]);if(A.k===null||U===null||I===null||!H)return"";return (A.k*U*I*60/(H*1000)).toFixed(2)}
+function pasoSatirlari(){return V.form.pasolar.map((p,r)=>`<tr>${PASO.map((a,c)=>`<td><input class="h" data-r="${r}" data-c="${c}" value="${e(p[a])}" ${ro()}></td>`).join("")}<td class="hesap" id="q1_${r}">${isi(p,"gerilim_min","akim_min","hiz_max")}</td><td class="hesap" id="q2_${r}">${isi(p,"gerilim_max","akim_max","hiz_min")}</td></tr>`).join("")}
+
+function cizimTd(k,span){const v=resimler[k]||A.resimler[k];return `<td colspan="${span}" class="cizim">${v?`<img src="${v}">`:'<span style="color:#888">Çizim yok</span>'}${kilitli?"":`<label>Resim ekle / değiştir<input type="file" accept="image/*" data-resim="${k}" hidden></label>`}</td>`}
+
+function ciz(){
+  const bilgi=(tr,en,icerik)=>`<tr><td class="l" colspan="3">${tr}<i>/${en}</i></td><td colspan="10">${icerik}</td></tr>`;
+  const sag=(tr,en,k)=>`<td class="b" colspan="5">${et(tr,en)}</td><td colspan="4">${inp(k)}</td>`;
+  const genislik=[30,26,23,32,11,11,9,9,22,11,11,9,9];
+  const top=genislik.reduce((a,b)=>a+b);
+  let h=`<colgroup>${genislik.map(g=>`<col style="width:${g*100/top}%">`).join("")}</colgroup>`;
+  h+=`<tr><td rowspan="1"></td><td colspan="12" class="baslik">${V.tur}<br><span style="font-size:12px">WELDING PROCEDURE SPECIFICATION acc. to EN ISO 15609-1</span></td></tr><tr><td class="bant" colspan="13"></td></tr>`;
+  h+=bilgi("Üretici","Manufacturer",inp("uretici"));
+  h+=`<tr><td class="l" colspan="3">WPS No<i>/Rev. No</i></td><td colspan="6"><input class="h" value="${e(A.numara)}" readonly title="Numara değiştirilemez"></td><td colspan="4">${inp("rev",'placeholder="Rev. No"')}</td></tr>`;
+  h+=bilgi("WPQR No","Rev. No",sec("wpqr",A.wpqrlar,V.wpqr_id));
+  h+=bilgi("Malzeme","Material Specification",inp("malzeme"));
+  h+=bilgi("Malzeme Kapsam","Material Specification Range",inp("malzeme_kapsam"));
+  h+=bilgi("Kaynak Yöntemleri","Welding Process(es)",inp("yontem"));
+  h+=bilgi("Plaka veya Boru","Plate or Pipe",inp("plaka_boru"));
+  h+=bilgi("Boru Çapı","Pipe Diameter",inp("boru_capi"));
+  h+=bilgi("Kalınlık Kapsamı (mm)","Thickness Range",alan("kalinlik_metni"));
+  h+=bilgi("Birleştirme tipi","Joint type",inp("birlesim_tipi"));
+  h+=bilgi("Kaynak Pozisyonu","Welding Position",inp("pozisyon"));
+  h+=`<tr><td class="bant" colspan="13">Kaynak Hazırlık Detayları<i>/Weld Preparation Details (sketch)</i></td></tr>`;
+  h+=`<tr><td class="b" colspan="4">Kaynak Ağzı<i>/Joint Design</i></td><td class="b" colspan="9">Kaynak Sırası<i>/Welding Sequences</i></td></tr><tr>${cizimTd("cizim_agiz",4)}${cizimTd("cizim_sira",9)}</tr>`;
+  h+=`<tr><td class="bant" colspan="13">Kaynak Parametreleri<i>/Parameters</i></td></tr>`;
+  h+=`<tr><td class="b">Paso ve Kaynak Prosesi</td><td class="b" colspan="3">Dolgu Metali<i>/Filler Metal</i></td><td class="b" colspan="2">Amper (A)</td><td class="b" colspan="2">Voltaj (V)</td><td class="b">Akım Türü/Kutuplama</td><td class="b" colspan="2">Hız (mm/dk)</td><td class="b" colspan="2">Isı Girdisi (kJ/mm)</td></tr>`;
+  h+=`<tr><td><i>Run and Welding Process</i></td><td><i>Sınıf/Class</i></td><td><i>Ebat/Size (mm)</i></td><td><i>Marka/Trade Name</i></td><td colspan="2"><i>Current</i></td><td colspan="2"><i>Voltage</i></td><td><i>Type of Current/Polarity</i></td><td colspan="2"><i>Travel Speed (mm/min)</i></td><td colspan="2"><i>Heat Input</i></td></tr>`;
+  h+=pasoSatirlari();
+  h+=`<tr><td class="bant" colspan="13">İlgili Bilgiler<i>/Related Information</i></td></tr>`;
+  h+=`<tr><td></td><td class="b">Shielding/Backing</td><td class="b">Sınıf/Class</td><td class="b">Marka Adı/Trade Name</td><td colspan="9"></td></tr>`;
+  h+=`<tr><td class="b" rowspan="2">${et("Gaz Özellikleri","Designation Gas")}</td><td>${kutu("gaz_koruma_sec",null,"Koruma/Shielding")}</td><td>${inp("gaz_sinif")}</td><td>${inp("gaz_marka")}</td><td class="b" colspan="5" rowspan="2">${et("Paso Özellikleri","Pass Information")}</td><td colspan="4">${kutu("paso_tipi","Düz paso","Düz Paso/Stringer Bead")}</td></tr>`;
+  h+=`<tr><td>${kutu("gaz_altlik_sec",null,"Altlık/Backing")}</td><td>${inp("altlik_gaz_sinif")}</td><td>${inp("altlik_gaz_marka")}</td><td colspan="4">${kutu("paso_tipi","Dalgalı paso","Dalgalı Paso/Weave Bead")}</td></tr>`;
+  h+=`<tr><td class="b" rowspan="2">${et("Flux Tipi","Flux Type")}</td><td>${kutu("flux_koruma_sec",null,"Koruma/Shielding")}</td><td>${inp("flux_sinif")}</td><td>${inp("flux_marka")}</td><td class="b" colspan="5" rowspan="2">${et("Max Paso Genişliği (mm)","Max Width Of Run")}</td><td colspan="4" rowspan="2">${inp("paso_genisligi")}</td></tr>`;
+  h+=`<tr><td>${kutu("flux_altlik_sec",null,"Altlık/Backing")}</td><td></td><td></td></tr>`;
+  h+=`<tr><td class="b">${et("Tungsten Elek. Tip / Ebat","Tungsten Elec. type/size")}</td><td colspan="3">${inp("tungsten")}</td>${sag("Tandem teller arası mesafe (mm)","Distance between wires","tel_mesafesi")}</tr>`;
+  h+=`<tr><td class="b" colspan="2">${et("Gaz Akış Debisi (lt/dk)","Gas Flow Rate (lt/min)")}</td><td colspan="2">${inp("gaz_debisi")}</td>${sag("Torç açısı","Torch angle","torc_acisi")}</tr><tr><td class="bant" colspan="13"></td></tr>`;
+  const eh=k=>kutu(k,"Evet","Evet/Yes")+kutu(k,"Hayır","Hayır/No");
+  h+=`<tr><td class="b">${et("Arkadan Yarma","Back Gauging")}</td><td>${eh("arkadan_yarma")}</td><td colspan="2">${inp("arkadan_yarma_notu")}</td>${sag("İş Parçasına uzaklık","Distance contact tube/work piece","uzaklik")}</tr>`;
+  h+=`<tr><td class="b">${et("Kök Destek Parçası","Backing")}</td><td>${eh("kok_destek")}</td><td colspan="2">${inp("kok_destek_notu")}</td>${sag("Darbeli Akım Detayları","Pulse welding details","darbeli")}</tr>`;
+  h+=`<tr><td class="b">${et("Kaynak Ağızının Hazırlanması","Method of Prep. and Cleaning")}</td><td>${et("İşleme/Taşlama","Machining/Grinding")}</td><td colspan="2">${inp("hazirlik")}</td>${sag("Plazma Kaynağı Detayları","Plasma Welding Details","plazma")}</tr><tr><td class="bant" colspan="13"></td></tr>`;
+  h+=`<tr><td class="b" rowspan="2">${et("Kaynak sonrası ısıl işlem","Post Weld Heat Treatment")}</td><td class="b">Time</td><td class="b">Temperature</td><td class="b">Method</td>${sag("Max. Pasolar Arası Sıcaklık","Max Interpass Temp.","pasolar_arasi")}</tr>`;
+  h+=`<tr><td>${inp("isil_sure")}</td><td>${inp("isil_sicaklik")}</td><td>${inp("isil_yontem")}</td>${sag("Ön Isıtma Sıcaklığı","Preheat Temp.","on_isitma")}</tr>`;
+  h+=`<tr><td class="b">${et("Isıtma ve Soğutma Derecesi","Heating and Cooling Rates")}</td><td colspan="3">${inp("isitma_sogutma")}</td>${sag("Ana Malzeme Max Karbon Eşdeğeri","Base Material Max. CEV","cev")}</tr>`;
+  h+=`<tr><td colspan="13" style="padding:8px"><b>Approved by / Onay:</b> ${e(A.onaylayan)||"—"}<br><b>I.W.E. Dipl. No:</b> <input class="h" style="width:200px;border-bottom:1px dotted #000" data-k="iwe_no" value="${e(V.form.iwe_no)}" ${ro()}></td></tr>`;
+  document.getElementById("t").innerHTML=h;
+  document.getElementById("pasoarac").innerHTML=kilitli?"":'<button id="ekle">+ Paso ekle</button> <button id="cikar">− Son pasoyu sil</button>';
+  if(!kilitli){
+    document.getElementById("ekle").onclick=()=>{V.form.pasolar.push({});degisti();ciz()};
+    document.getElementById("cikar").onclick=()=>{if(V.form.pasolar.length>1){V.form.pasolar.pop();degisti();ciz()}};
+  }
+  const w=document.getElementById("wpqr");w.onchange=()=>{V.wpqr_id=w.value?+w.value:null;degisti()};
+  yukseklik();
+}
+function ustCubuk(){
+  const d=kilitli?"disabled":"";
+  document.getElementById("ust").innerHTML=`<button id="kaydet" ${d}>💾 Kaydet (Ctrl+S)</button>
+  <span>Tür <select id="tur" ${d}>${["pWPS","WPS"].map(x=>`<option ${x===V.tur?"selected":""}>${x}</option>`).join("")}</select></span>
+  <span>Malzeme grubu ${sec("malzeme_grubu",A.malzemeler,V.malzeme_id)}</span>
+  <span>Kalınlık alt <input id="kmin" value="${e(V.kal_min)}" ${ro()}> üst <input id="kmax" value="${e(V.kal_max)}" ${ro()}> mm</span>
+  <span id="durum">${kilitli?"🔒 Kilitli":""}</span>`;
+  document.getElementById("kaydet").onclick=kaydet;
+  document.getElementById("tur").onchange=x=>{V.tur=x.target.value;degisti();ciz()};
+  document.getElementById("malzeme_grubu").onchange=x=>{V.malzeme_id=x.target.value?+x.target.value:null;degisti()};
+  document.getElementById("kmin").oninput=x=>{V.kal_min=x.target.value;degisti()};
+  document.getElementById("kmax").oninput=x=>{V.kal_max=x.target.value;degisti()};
+}
+function degisti(){kirli=true;document.getElementById("durum").textContent="● Kaydedilmemiş değişiklik var"}
+function kaydet(){
+  if(kilitli)return;
+  gonder("streamlit:setComponentValue",{dataType:"json",value:{nonce:Date.now()+Math.random(),form:V.form,tur:V.tur,wpqr_id:V.wpqr_id,malzeme_id:V.malzeme_id,kal_min:V.kal_min,kal_max:V.kal_max,resimler}});
+  document.getElementById("durum").textContent="Kaydediliyor…";
+}
+function yaz(el,deger){
+  if(el.dataset.k){V.form[el.dataset.k]=deger}
+  else{const r=+el.dataset.r,p=V.form.pasolar[r];p[PASO[+el.dataset.c]]=deger;
+    document.getElementById("q1_"+r).textContent=isi(p,"gerilim_min","akim_min","hiz_max");
+    document.getElementById("q2_"+r).textContent=isi(p,"gerilim_max","akim_max","hiz_min")}
+  degisti();
+}
+document.addEventListener("input",ev=>{if(ev.target.matches(".h[data-k],.h[data-r]"))yaz(ev.target,ev.target.value)});
+document.addEventListener("click",ev=>{
+  const k=ev.target.closest("[data-kutu]");if(!k||kilitli)return;
+  const a=k.dataset.kutu,d=k.dataset.deger;
+  V.form[a]=d===""?!V.form[a]:(V.form[a]===d?null:d);degisti();ciz();
+});
+// Excel'den kopyalanan hücre bloğunu paso tablosuna dağıtır
+document.addEventListener("paste",ev=>{
+  const el=ev.target;if(kilitli||el.dataset.r===undefined)return;
+  const metin=ev.clipboardData.getData("text").replace(/\r/g,"").replace(/\n$/,"");
+  if(!/[\t\n]/.test(metin))return;
+  ev.preventDefault();
+  const r0=+el.dataset.r,c0=+el.dataset.c;
+  metin.split("\n").forEach((satir,i)=>{while(V.form.pasolar.length<=r0+i)V.form.pasolar.push({});
+    satir.split("\t").forEach((x,j)=>{if(c0+j<PASO.length)V.form.pasolar[r0+i][PASO[c0+j]]=x})});
+  degisti();ciz();
+});
+document.addEventListener("keydown",ev=>{
+  if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==="s"){ev.preventDefault();kaydet();return}
+  const el=ev.target;if(!el.matches("input.h"))return;
+  const yon=(ev.key==="Enter"||ev.key==="ArrowDown")?1:ev.key==="ArrowUp"?-1:0;if(!yon)return;
+  ev.preventDefault();
+  let hedef;
+  if(el.dataset.r!==undefined)hedef=document.querySelector(`input[data-r="${+el.dataset.r+yon}"][data-c="${el.dataset.c}"]`);
+  if(!hedef){const t=[...document.querySelectorAll(".h")];hedef=t[t.indexOf(el)+yon]}
+  if(hedef){hedef.focus();if(hedef.select)hedef.select()}
+});
+document.addEventListener("change",ev=>{
+  const k=ev.target.dataset.resim;if(!k||!ev.target.files[0])return;
+  const img=new Image();
+  img.onload=()=>{const o=Math.min(1,1400/Math.max(img.width,img.height)),c=document.createElement("canvas");
+    c.width=img.width*o;c.height=img.height*o;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+    g.drawImage(img,0,0,c.width,c.height);resimler[k]=c.toDataURL("image/png");degisti();ciz()};
+  img.onerror=()=>alert("Bu resim türü tarayıcıda açılamıyor. PNG veya JPG yükleyin.");
+  img.src=URL.createObjectURL(ev.target.files[0]);
+});
+document.addEventListener("load",yukseklik,true);
+addEventListener("resize",yukseklik);
+addEventListener("message",ev=>{
+  if(ev.data.type!=="streamlit:render")return;
+  const a=ev.data.args;
+  if(a.anahtar===anahtar){yukseklik();return}   // yazılanlar korunur
+  anahtar=a.anahtar;A=a;kilitli=a.kilitli;resimler={};kirli=false;
+  V={form:JSON.parse(JSON.stringify(a.form)),tur:a.tur,wpqr_id:a.wpqr_id,malzeme_id:a.malzeme_id,kal_min:a.kal_min,kal_max:a.kal_max};
+  if(!V.form.pasolar||!V.form.pasolar.length)V.form.pasolar=[{}];
+  ustCubuk();ciz();
+});
+gonder("streamlit:componentReady",{apiVersion:1});
+</script></body></html>
