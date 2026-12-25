@@ -75,7 +75,14 @@ def ekran():
         return
 
     prosedur_numaralari = {p["id"]: p["numara"] for p in prosedurler}
-    prosedur_etiketleri = {p["id"]: f"{p['numara']} ({p['tur']})" for p in prosedurler}
+    # Kaynağa yalnızca onaylı (ya da yürürlükteki) ve WPQR bağlı WPS atanabilir
+    prosedur_etiketleri = {
+        p["id"]: f"{p['numara']} ({p['durum']})"
+        for p in sorted(prosedurler, key=lambda x: x["numara"])
+        if p["tur"] == "WPS"
+        and p["durum"] in ("Onaylandı", "Yürürlükte")
+        and p["id"] in prosedur_wpqr
+    }
 
     # seçenek listeleri (kaynak yöntemi, malzeme cinsi, marka listeleri)
     secenekler = {kat: [] for kat in KATEGORILER}
@@ -130,6 +137,16 @@ def ekran():
     except Exception:
         testler_kaynak = {}
         st.warning("Test bilgileri okunamadı.")
+
+    onaysiz = sum(
+        1 for k in kaynaklar
+        if wps_baglari.get(k["id"]) is not None and wps_baglari[k["id"]] not in prosedur_etiketleri
+    )
+    if onaysiz:
+        st.warning(
+            f"{onaysiz} kaynakta onaysız, geçersiz ya da WPQR'sız bir prosedür atanmış. "
+            "Onaylı bir WPS seçip yeniden atayın."
+        )
 
     ust_ad = {u["id"]: u["ad"] for u in ustler}
     alt_adlari = {x["id"]: x["ad"] for x in altlar}
@@ -463,7 +480,7 @@ def ekran():
             seri = e1.text_input("Seri no", key=f"tb_seri_{anahtar}")
             kabin = e2.text_input("Kabin no", key=f"tb_kabin_{anahtar}")
             wps = st.selectbox(
-                "WPS",
+                "WPS (yalnızca onaylı olanlar; atanınca yürürlüğe girer)",
                 [None] + list(prosedur_etiketleri.keys()),
                 format_func=lambda i: yok if i is None else prosedur_etiketleri[i],
                 key=f"tb_wps_{anahtar}",
@@ -531,13 +548,13 @@ def ekran():
             else:
                 sonuc = None
                 try:
+                    if wps is not None:  # önce atama: reddedilirse hiçbir şey değişmez
+                        sb().rpc(
+                            "kaynak_wps_ata",
+                            {"p_kaynaklar": [str(i) for i in secili_idler], "p_wps": str(wps)},
+                        ).execute()
                     if degisiklik:
                         sb().table("birlesim").update(degisiklik).in_("id", secili_idler).execute()
-                    if wps is not None:
-                        sb().table("birlesim_prosedur").delete().in_("birlesim_id", secili_idler).execute()
-                        sb().table("birlesim_prosedur").insert(
-                            [{"birlesim_id": i, "prosedur_id": wps} for i in secili_idler]
-                        ).execute()
                     if personel:
                         sb().table("birlesim_personel").delete().in_("birlesim_id", secili_idler).execute()
                         sb().table("birlesim_personel").insert(

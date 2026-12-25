@@ -529,15 +529,17 @@ def kaynaklari_tasi(p, eskiler, gerekce, gecersiz_yap):
     return metin
 
 
-def durum_paneli(p, yazabilir, prosedurler):
+def durum_paneli(p, yazabilir, prosedurler, wpqr_id):
     st.markdown(f"**Onay durumu:** {p['durum']}")
     sira = DURUM_SIRASI.index(p["durum"]) if p["durum"] in DURUM_SIRASI else None
     if not yazabilir or sira is None:
         return
     eskiler, bagli = eski_revizyon_durumu(p, prosedurler)
+    if p["tur"] != "WPS":
+        bagli = 0  # pWPS kaynaklara atanmaz
 
-    # Yürürlükteki revizyon, ama kaynaklar hâlâ eskisinde
-    if p["durum"] == "Yürürlükte" and bagli:
+    # Onaylı revizyon, ama kaynaklar hâlâ eskisinde
+    if p["durum"] in ("Onaylandı", "Yürürlükte") and bagli:
         with st.form(f"tasi_{p['id']}"):
             st.warning(
                 f"{bagli} kaynak hâlâ eski revizyona atanmış. Yeni revizyon bu kaynakların "
@@ -555,7 +557,17 @@ def durum_paneli(p, yazabilir, prosedurler):
     if sira + 1 >= len(DURUM_SIRASI):
         return
     hedef = DURUM_SIRASI[sira + 1]
-    sor = hedef == "Yürürlükte" and bagli > 0
+    if hedef == "Yürürlükte":
+        if p["tur"] == "WPS":
+            st.info("WPS, Kaynak Haritası'nda bir kaynağa atandığında kendiliğinden yürürlüğe girer.")
+        return
+    if hedef == "Onaylandı" and p["tur"] == "WPS" and wpqr_id is None:
+        st.error(
+            "Bu WPS'e WPQR bağlanmadığı için onaylanamaz. Formdaki 'WPQR No' alanından "
+            "seçip Kaydet'e basın."
+        )
+        return
+    sor = hedef == "Onaylandı" and bagli > 0
     with st.form(f"durum_{p['id']}_{p['durum']}"):
         cevap, gecersiz = None, False
         if sor:
@@ -584,6 +596,14 @@ def durum_paneli(p, yazabilir, prosedurler):
     metin = f"{p['numara']}: durum '{hedef}' oldu."
     if cevap == "Evet":
         metin += " " + kaynaklari_tasi(p, eskiler, gerekce.strip(), gecersiz)
+    elif hedef == "Onaylandı":
+        # Onaydan önce atanmış kaynağı varsa (eski kayıtlar) doğrudan yürürlüğe girer
+        try:
+            if sb().table("birlesim_prosedur").select("*").eq("prosedur_id", p["id"]).execute().data:
+                durum_degistir(p["id"], "Yürürlükte", "Kaynağa atanmış WPS onaylandı")
+                metin += " Kaynağa atanmış olduğu için yürürlüğe girdi."
+        except Exception as e:
+            metin += f" Yürürlüğe alınamadı: {hata_metni(e)}"
     bildir(metin)
 
 
@@ -800,7 +820,7 @@ def ekran():
     if k is None:
         st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
     form_duzenle(p, form, (malzemeler, wpqr_adlari), wpqr_id, k, kilitli)
-    durum_paneli(p, yazabilir, prosedurler)
+    durum_paneli(p, yazabilir, prosedurler, wpqr_id)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
     if yazabilir:
         sil_bolumu(p, prosedurler)
