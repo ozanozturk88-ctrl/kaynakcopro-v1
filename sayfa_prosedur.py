@@ -133,6 +133,9 @@ def k_degeri():
 
 def bildir(metin):
     st.session_state["wps_mesaj"] = metin
+    # Durum değişince listedeki etiket de değişir; açık prosedür seçili kalsın
+    if "wps_son" in st.session_state:
+        st.session_state.setdefault("wps_sonraki", st.session_state["wps_son"])
     st.session_state["wps_ver"] = st.session_state.get("wps_ver", 0) + 1
     st.rerun()
 
@@ -481,17 +484,88 @@ def yeni_prosedur(prosedurler):
         except Exception as e:
             st.error(f"Oluşturulamadı (numara kullanılıyor olabilir): {hata_metni(e)}")
             return
-        st.session_state["wps_secili"] = yeni["id"]
+        st.session_state["wps_sonraki"] = yeni["id"]
         bildir(f"{yeni['numara']} oluşturuldu (Taslak). Aşağıdan formu doldurun.")
 
 
-def durum_paneli(p, yazabilir):
+DUZENLENEBILIR = ("Taslak", "İncelemede")
+
+
+def eski_revizyon_durumu(p, prosedurler):
+    """Aynı WPS'in eski revizyonları ve bunlara atanmış kaynak sayısı."""
+    eskiler = [
+        x for x in prosedurler if x["id"] < p["id"] and gorunen_numara(x) == gorunen_numara(p)
+    ]
+    idler = {x["id"] for x in eskiler}
+    if not idler:
+        return eskiler, 0
+    baglar = sayfalar_halinde("birlesim_prosedur", ["birlesim_id", "prosedur_id"])
+    return eskiler, sum(1 for b in baglar if b["prosedur_id"] in idler)
+
+
+def durum_degistir(pid, hedef, gerekce):
+    sb().rpc(
+        "durum_gecis",
+        {"p_tablo": "prosedur", "p_id": pid, "p_yeni": hedef, "p_gerekce": gerekce},
+    ).execute()
+
+
+def kaynaklari_tasi(p, eskiler, gerekce, gecersiz_yap):
+    """Kaynakları yeni revizyona bağlar; istenirse eskiyi Geçersiz yapar. Sonuç cümlesi döner."""
+    try:
+        adet = sb().rpc("revizyon_uygula", {"p_yeni": str(p["id"]), "p_gerekce": gerekce}).execute().data
+    except Exception as e:
+        return f"Kaynaklar taşınamadı (wps_revizyon.sql çalıştırıldı mı?): {hata_metni(e)}"
+    metin = f"{adet} kaynak yeni revizyona bağlandı."
+    if gecersiz_yap:
+        for x in eskiler:
+            if x["durum"] != "Yürürlükte":
+                continue
+            try:
+                durum_degistir(x["id"], "Geçersiz", gerekce)
+                metin += f" {x['numara']} Geçersiz yapıldı."
+            except Exception as e:
+                metin += f" {x['numara']} Geçersiz yapılamadı: {hata_metni(e)}"
+    return metin
+
+
+def durum_paneli(p, yazabilir, prosedurler):
     st.markdown(f"**Onay durumu:** {p['durum']}")
     sira = DURUM_SIRASI.index(p["durum"]) if p["durum"] in DURUM_SIRASI else None
-    if not yazabilir or sira is None or sira + 1 >= len(DURUM_SIRASI):
+    if not yazabilir or sira is None:
+        return
+    eskiler, bagli = eski_revizyon_durumu(p, prosedurler)
+
+    # Yürürlükteki revizyon, ama kaynaklar hâlâ eskisinde
+    if p["durum"] == "Yürürlükte" and bagli:
+        with st.form(f"tasi_{p['id']}"):
+            st.warning(
+                f"{bagli} kaynak hâlâ eski revizyona atanmış. Yeni revizyon bu kaynakların "
+                "tümü için geçerli olsun mu?"
+            )
+            gerekce = st.text_input("Gerekçe (zorunlu)", key=f"tasi_ger_{p['id']}")
+            gecersiz = st.checkbox("Eski revizyon Geçersiz yapılsın", value=True, key=f"tasi_gec_{p['id']}")
+            tasi = st.form_submit_button("Evet, tümüne uygula")
+        if tasi:
+            if not gerekce.strip():
+                st.error("Gerekçe zorunludur.")
+            else:
+                bildir(kaynaklari_tasi(p, eskiler, gerekce.strip(), gecersiz))
+
+    if sira + 1 >= len(DURUM_SIRASI):
         return
     hedef = DURUM_SIRASI[sira + 1]
-    with st.form(f"durum_{p['id']}_{p['durum']}", clear_on_submit=True):
+    sor = hedef == "Yürürlükte" and bagli > 0
+    with st.form(f"durum_{p['id']}_{p['durum']}"):
+        cevap, gecersiz = None, False
+        if sor:
+            cevap = st.radio(
+                f"Yeni revizyon, eski revizyona atanmış {bagli} kaynağın tümü için geçerli olsun mu?",
+                ["Evet", "Hayır"],
+                index=None,
+                horizontal=True,
+            )
+            gecersiz = st.checkbox("Cevap Evet ise eski revizyon Geçersiz yapılsın", value=True)
         gerekce = st.text_input("Gerekçe (zorunlu)")
         gecir = st.form_submit_button(f"'{hedef}' durumuna geçir")
     if not gecir:
@@ -499,15 +573,18 @@ def durum_paneli(p, yazabilir):
     if not gerekce.strip():
         st.error("Gerekçe zorunludur.")
         return
+    if sor and cevap is None:
+        st.error("Kaynaklar için Evet ya da Hayır seçin.")
+        return
     try:
-        sb().rpc(
-            "durum_gecis",
-            {"p_tablo": "prosedur", "p_id": p["id"], "p_yeni": hedef, "p_gerekce": gerekce.strip()},
-        ).execute()
+        durum_degistir(p["id"], hedef, gerekce.strip())
     except Exception as e:
         st.error(f"Geçiş yapılamadı: {hata_metni(e)}")
         return
-    bildir(f"{p['numara']}: durum '{hedef}' oldu.")
+    metin = f"{p['numara']}: durum '{hedef}' oldu."
+    if cevap == "Evet":
+        metin += " " + kaynaklari_tasi(p, eskiler, gerekce.strip(), gecersiz)
+    bildir(metin)
 
 
 def gorunen_numara(p):
@@ -709,20 +786,21 @@ def ekran():
     pid = st.selectbox(
         "Açılacak prosedür", list(etiketler), format_func=lambda i: etiketler[i], key="wps_secili"
     )
+    st.session_state["wps_son"] = pid
     p = next(x for x in prosedurler if x["id"] == pid)
     form = p["form"] or {}
     wpqr_id = baglar.get(pid)
-    kilitli = not yazabilir or p["durum"] != "Taslak"
-    if p["durum"] != "Taslak":
+    kilitli = not yazabilir or p["durum"] not in DUZENLENEBILIR
+    if p["durum"] not in DUZENLENEBILIR:
         if yazabilir:
             revizyon_bolumu(p, prosedurler, wpqr_id)
         else:
-            st.info("Bu prosedür Taslak durumunda değil; form kilitli.")
+            st.info("Bu prosedür onaylanmış durumda; form kilitli.")
 
     if k is None:
         st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
     form_duzenle(p, form, (malzemeler, wpqr_adlari), wpqr_id, k, kilitli)
-    durum_paneli(p, yazabilir)
+    durum_paneli(p, yazabilir, prosedurler)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
     if yazabilir:
         sil_bolumu(p, prosedurler)
