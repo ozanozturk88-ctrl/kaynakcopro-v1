@@ -1,22 +1,26 @@
 # WPS-PWPS dökümanları sayfası
 
+import base64
+import re
 import uuid
-from io import BytesIO
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from PIL import Image
+import streamlit.components.v1 as components
 
 from ortak import MEKANIZASYON_ADI, harita, oku, sb
 from teknik_resim import BUCKET, resim_indir
 from varyant import sayfalar_halinde
 from wps_form import (
-    EVET_HAYIR,
     PASO_ALANLARI,
-    PASO_TIPI,
     excel_uret,
     genel_araliklar,
-    isi_girdisi,
+)
+from wps_yukle import dosya_oku, numara_anahtari, wpqr_bul, wpqr_numarasi
+
+wps_editor = components.declare_component(
+    "wps_editor", path=str(Path(__file__).parent / "wps_editor")
 )
 
 TUR_SECENEKLERI = ["pWPS", "WPS"]
@@ -93,49 +97,6 @@ def k_paneli():
 
 DURUM_SIRASI = ["Taslak", "İncelemede", "Onaylandı", "Yürürlükte", "Geçersiz"]
 
-# Formun metin alanları: bölüm -> (anahtar, ekranda başlık)
-GENEL_ALANLAR = [
-    ("uretici", "Üretici"),
-    ("rev", "WPS Rev. No"),
-    ("malzeme", "Malzeme"),
-    ("malzeme_kapsam", "Malzeme kapsamı"),
-    ("yontem", "Kaynak yöntemi"),
-    ("plaka_boru", "Plaka veya boru"),
-    ("boru_capi", "Boru çapı"),
-    ("birlesim_tipi", "Birleştirme tipi"),
-    ("pozisyon", "Kaynak pozisyonu"),
-]
-GAZ_ALANLARI = [
-    ("gaz_sinif", "Koruyucu gaz sınıfı"),
-    ("gaz_marka", "Koruyucu gaz markası"),
-    ("altlik_gaz_sinif", "Altlık gazı sınıfı"),
-    ("altlik_gaz_marka", "Altlık gazı markası"),
-    ("flux_sinif", "Flux tipi"),
-    ("flux_marka", "Flux markası"),
-    ("gaz_debisi", "Gaz akış debisi (lt/dk)"),
-    ("tungsten", "Tungsten elektrot tip / ebat"),
-    ("paso_genisligi", "Max paso genişliği (mm)"),
-    ("tel_mesafesi", "Tandem teller arası mesafe (mm)"),
-    ("torc_acisi", "Torç açısı"),
-    ("uzaklik", "İş parçasına uzaklık (mm)"),
-    ("darbeli", "Darbeli akım detayları"),
-    ("plazma", "Plazma kaynağı detayları"),
-    ("hazirlik", "Kaynak ağzı hazırlama ve temizleme"),
-    ("arkadan_yarma_notu", "Arkadan yarma açıklaması"),
-    ("kok_destek_notu", "Kök destek açıklaması"),
-]
-ISIL_ALANLAR = [
-    ("isil_sure", "Isıl işlem süresi"),
-    ("isil_sicaklik", "Isıl işlem sıcaklığı"),
-    ("isil_yontem", "Isıl işlem yöntemi"),
-    ("isitma_sogutma", "Isıtma ve soğutma derecesi"),
-    ("on_isitma", "Ön ısıtma sıcaklığı"),
-    ("pasolar_arasi", "Max pasolar arası sıcaklık"),
-    ("cev", "Ana malzeme max karbon eşdeğeri"),
-    ("iwe_no", "Onaylayanın I.W.E. diploma no"),
-]
-
-
 def hata_metni(e):
     return getattr(e, "message", None) or str(e)
 
@@ -151,10 +112,54 @@ def bildir(metin):
     st.rerun()
 
 
-def paso_tablosu(p, form):
-    pasolar = form.get("pasolar")
-    if not pasolar:  # eski kayıtlar: mevcut aralıklardan tek paso
-        pasolar = [
+def sayiya(x, ad):
+    if x is None or str(x).strip() == "":
+        return None
+    try:
+        deger = float(str(x).strip().replace(",", "."))
+    except ValueError:
+        raise ValueError(f"{ad}: '{x}' sayı değil.")
+    if deger < 0:
+        raise ValueError(f"{ad}: eksi değer olamaz.")
+    return deger
+
+
+def pasolari_oku(satirlar):
+    pasolar = []
+    for i, satir in enumerate(satirlar, start=1):
+        paso = {}
+        for a, baslik, sayi in PASO_ALANLARI:
+            x = satir.get(a)
+            if sayi:
+                paso[a] = sayiya(x, f"{i}. paso {baslik}")
+            else:
+                paso[a] = str(x or "").strip() or None
+        if any(v is not None for v in paso.values()):
+            pasolar.append(paso)
+    return pasolar
+
+
+def dosya_yukle(yol, veri, tur):
+    sb().storage.from_(BUCKET).upload(yol, veri, {"content-type": tur})
+    return yol
+
+
+def veri_adresi(yol):
+    try:
+        return "data:image/png;base64," + base64.b64encode(resim_indir(yol)).decode()
+    except Exception:
+        return None
+
+
+def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
+    """Excel görünümlü form. Kaydet'e basılınca veriyi yazar."""
+    malzemeler, wpqr_adlari = listeler
+    ver = st.session_state.get("wps_ver", 0)
+    baslangic = dict(form)
+    if not baslangic.get("yontem"):
+        baslangic["yontem"] = "135-ROBOT" if p["mekanizasyon"] == "robot" else "135-MANUEL"
+    if not baslangic.get("pasolar"):  # eski kayıtlar: mevcut aralıklardan tek paso
+        baslangic["pasolar"] = [
             {
                 "ad": "Kök paso",
                 "akim_min": p.get("akim_min_a"),
@@ -165,40 +170,235 @@ def paso_tablosu(p, form):
                 "hiz_max": p.get("hiz_max_mm_dk"),
             }
         ]
-    return pd.DataFrame(
-        {
-            a: pd.Series(
-                [x.get(a) for x in pasolar], dtype="float64" if sayi else "object"
-            )
-            for a, _, sayi in PASO_ALANLARI
-        }
+    gelen = wps_editor(
+        anahtar=f"{p['id']}_{ver}_{p['durum']}",
+        numara=p["numara"],
+        tur=p["tur"],
+        form=baslangic,
+        kilitli=kilitli,
+        k=k,
+        wpqr_id=wpqr_id,
+        wpqrlar=sorted(wpqr_adlari.items(), key=lambda x: x[1]),
+        malzeme_id=p.get("malzeme_grubu_id"),
+        malzemeler=list(malzemeler.items()),
+        kal_min=p.get("kalinlik_min_mm"),
+        kal_max=p.get("kalinlik_max_mm"),
+        onaylayan=onaylayan_adi(p),
+        resimler={
+            c: veri_adresi(form[c]) for c in ("cizim_agiz", "cizim_sira") if form.get(c)
+        },
+        key=f"editor_{p['id']}_{ver}",
+        default=None,
     )
+    if kilitli or not gelen or gelen["nonce"] == st.session_state.get("wps_nonce"):
+        return
+    st.session_state["wps_nonce"] = gelen["nonce"]
+    try:
+        yeni_form = dict(gelen["form"])
+        pasolar = pasolari_oku(yeni_form.get("pasolar") or [])
+        yeni_form["pasolar"] = pasolar
+        kal_min = sayiya(gelen["kal_min"], "Kalınlık alt")
+        kal_max = sayiya(gelen["kal_max"], "Kalınlık üst")
+        hatalar = [aralik_hatasi("Kalınlık", kal_min, kal_max)]
+        for i, x in enumerate(pasolar, start=1):
+            for ad, alan in (("Akım", "akim"), ("Gerilim", "gerilim"), ("Hız", "hiz")):
+                hatalar.append(aralik_hatasi(f"{i}. paso {ad}", x[f"{alan}_min"], x[f"{alan}_max"]))
+        hatalar = [h for h in hatalar if h]
+        if hatalar:
+            raise ValueError(" ".join(hatalar))
+        for anahtar, adres in (gelen.get("resimler") or {}).items():
+            if anahtar in ("cizim_agiz", "cizim_sira"):
+                veri = base64.b64decode(adres.split(",", 1)[1])
+                yeni_form[anahtar] = dosya_yukle(
+                    f"wps/{p['id']}/{uuid.uuid4().hex}.png", veri, "image/png"
+                )
+        sonuc = (
+            sb().table("prosedur")
+            .update(
+                {
+                    "tur": gelen["tur"],
+                    "malzeme_grubu_id": gelen["malzeme_id"],
+                    "kalinlik_min_mm": kal_min,
+                    "kalinlik_max_mm": kal_max,
+                    "form": yeni_form,
+                    **genel_araliklar(pasolar),
+                }
+            )
+            .eq("id", p["id"])
+            .execute()
+            .data
+        )
+        if not sonuc:
+            raise ValueError("Bu işlem için yetkiniz yok.")
+        if gelen["wpqr_id"] != wpqr_id:
+            sb().table("prosedur_wpqr").delete().eq("prosedur_id", p["id"]).execute()
+            if gelen["wpqr_id"] is not None:
+                sb().table("prosedur_wpqr").insert(
+                    {"prosedur_id": p["id"], "wpqr_id": gelen["wpqr_id"]}
+                ).execute()
+    except Exception as e:
+        st.error(f"Kaydedilemedi: {hata_metni(e)} Düzeltip yeniden Kaydet'e basın.")
+        return
+    bildir("Form kaydedildi.")
 
 
-def pasolari_oku(df):
-    pasolar = []
-    for satir in df.to_dict("records"):
-        paso = {}
-        for a, _, sayi in PASO_ALANLARI:
-            x = satir.get(a)
-            if x is None or pd.isna(x) or str(x).strip() == "":
-                paso[a] = None
+HIZ_BIRIMI = {"mm/dk": 1.0, "mm/s": 60.0, "cm/dk": 10.0}
+
+
+def ice_aktar(kayit, carpan, wpqr_adlari, wpqr_ac, asil):
+    """Okunan tek bir WPS'i kaydeder; sonuç cümlesini döner."""
+    form = dict(kayit["form"])
+    form["pasolar"] = [dict(x) for x in form["pasolar"]]
+    for paso in form["pasolar"]:
+        for a in ("hiz_min", "hiz_max"):
+            if paso.get(a) is not None:
+                paso[a] = round(paso[a] * carpan, 1)
+    yeni = (
+        sb().table("prosedur")
+        .insert(
+            {
+                "numara": kayit["numara"],
+                "tur": kayit["tur"],
+                "mekanizasyon": kayit["mekanizasyon"],
+                "form": form,
+                **genel_araliklar(form["pasolar"]),
+            }
+        )
+        .execute()
+        .data[0]
+    )
+    notlar = []
+    try:
+        for anahtar in ("cizim_agiz", "cizim_sira"):
+            if kayit[anahtar]:
+                form[anahtar] = dosya_yukle(
+                    f"wps/{yeni['id']}/{uuid.uuid4().hex}.png", kayit[anahtar], "image/png"
+                )
+        sb().table("prosedur").update({"form": form}).eq("id", yeni["id"]).execute()
+    except Exception as e:
+        notlar.append(f"çizim depolanamadı ({hata_metni(e)})")
+    try:
+        form["asil_dosya"] = dosya_yukle(
+            f"wps/{yeni['id']}/asil_{uuid.uuid4().hex}.xlsx",
+            asil,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        sb().table("prosedur").update({"form": form}).eq("id", yeni["id"]).execute()
+    except Exception as e:
+        notlar.append(f"asıl dosya arşivlenemedi ({hata_metni(e)})")
+
+    yazilan = kayit["wpqr_no"]
+    if yazilan and numara_anahtari(yazilan) not in ("N.A.", "-"):
+        wid = wpqr_bul(yazilan, wpqr_adlari)
+        try:
+            if wid is None and wpqr_ac:
+                proses = re.search(r"\d{3}", form.get("yontem") or "")
+                wpqr = (
+                    sb().table("wpqr")
+                    .insert(
+                        {
+                            "numara": wpqr_numarasi(yazilan),
+                            "proses": proses.group() if proses else "135",
+                            "sonuc_ozeti": f"{kayit['numara']} dosyasından açıldı; bilgileri doldurulacak.",
+                        }
+                    )
+                    .execute()
+                    .data[0]
+                )
+                wid = wpqr["id"]
+                wpqr_adlari[wid] = wpqr["numara"]
+                notlar.append(f"yeni WPQR kaydı açıldı: {wpqr['numara']}")
+            if wid is None:
+                notlar.append(f"WPQR '{yazilan}' kayıtlarda yok, bağlanmadı")
             else:
-                paso[a] = float(x) if sayi else str(x).strip()
-        if any(v is not None for v in paso.values()):
-            pasolar.append(paso)
-    return pasolar
+                sb().table("prosedur_wpqr").insert({"prosedur_id": yeni["id"], "wpqr_id": wid}).execute()
+                notlar.append(f"WPQR bağlandı: {wpqr_adlari[wid]}")
+        except Exception as e:
+            notlar.append(f"WPQR bağlanamadı ({hata_metni(e)})")
+    else:
+        notlar.append("dosyada WPQR numarası yok")
+    return f"{kayit['numara']}: aktarıldı; " + "; ".join(notlar) + "."
 
 
-def cizim_yukle(pid, dosya):
-    """Yüklenen çizimi PNG'ye çevirip depolar, dosya yolunu döner."""
-    resim = Image.open(BytesIO(dosya.getvalue())).convert("RGB")
-    resim.thumbnail((1400, 1400))
-    cikti = BytesIO()
-    resim.save(cikti, "PNG")
-    yol = f"wps/{pid}/{uuid.uuid4().hex}.png"
-    sb().storage.from_(BUCKET).upload(yol, cikti.getvalue(), {"content-type": "image/png"})
-    return yol
+def hazir_wps_yukle(prosedurler, wpqr_adlari):
+    with st.expander("Hazır WPS dosyası yükle (Excel)"):
+        st.caption(
+            "Bu formdaki düzende .xlsx / .xlsm dosyaları tanınır; birden çok dosya seçebilirsiniz. "
+            "PDF ve taranmış belge okunmaz. Aktarılan her WPS 'Taslak' olarak açılır."
+        )
+        sayac = st.session_state.get("wps_yukle_sayac", 0)
+        dosyalar = st.file_uploader(
+            "WPS dosyaları", type=["xlsx", "xlsm"], accept_multiple_files=True, key=f"wps_dosya_{sayac}"
+        )
+        for satir in st.session_state.get("wps_aktarim", []):
+            st.write(satir)
+        if not dosyalar:
+            return
+        mevcut = {numara_anahtari(p["numara"]) for p in prosedurler}
+        hazir = []
+        for i, d in enumerate(dosyalar):
+            try:
+                kayitlar = dosya_oku(d.getvalue())
+            except Exception as e:
+                st.error(f"{d.name}: okunamadı ({hata_metni(e)}).")
+                continue
+            if not kayitlar:
+                st.error(f"{d.name}: WPS formu tanınmadı ('WPS No' ve paso tablosu bulunamadı).")
+            for j, x in enumerate(kayitlar):
+                st.markdown(f"**{x['numara'] or '(numara yok)'}** — {d.name}, sayfa {x['sayfa']}")
+                wid = wpqr_bul(x["wpqr_no"], wpqr_adlari)
+                eslesme = (
+                    f"kayıtlarda bulundu ({wpqr_adlari[wid]})" if wid else "kayıtlarda yok"
+                )
+                st.write(
+                    f"WPQR: {x['wpqr_no'] or '-'} → {eslesme} · {len(x['form']['pasolar'])} paso · "
+                    f"Çizim: {sum(1 for c in ('cizim_agiz', 'cizim_sira') if x[c])} adet"
+                )
+                for u in x["uyarilar"]:
+                    st.warning(u)
+                if not x["numara"]:
+                    st.error("WPS numarası boş; aktarılmayacak.")
+                    continue
+                if numara_anahtari(x["numara"]) in mevcut:
+                    st.info("Bu numara zaten kayıtlı; aktarılmayacak.")
+                    continue
+                mevcut.add(numara_anahtari(x["numara"]))
+                hizlar = [
+                    p[a] for p in x["form"]["pasolar"] for a in ("hiz_min", "hiz_max") if p[a] is not None
+                ]
+                birim = "mm/dk"
+                if hizlar:
+                    supheli = max(hizlar) < 30
+                    birim = st.selectbox(
+                        f"Dosyadaki hız değerleri ({min(hizlar):g} – {max(hizlar):g}) hangi birimde?",
+                        list(HIZ_BIRIMI),
+                        index=1 if supheli else 0,
+                        key=f"birim_{sayac}_{i}_{j}",
+                    )
+                    if supheli:
+                        st.warning(
+                            "Değerler mm/dk için çok küçük; mm/s olarak önerildi. Kontrol edin, "
+                            "program mm/dk'ya çevirir."
+                        )
+                hazir.append((x, HIZ_BIRIMI[birim], d.getvalue()))
+        if not hazir:
+            return
+        ac = st.checkbox(
+            "Kayıtlarda olmayan WPQR numaraları için Taslak WPQR kaydı aç ve bağla",
+            value=True,
+            key=f"wpqr_ac_{sayac}",
+        )
+        if st.button(f"{len(hazir)} WPS'i içe aktar", type="primary"):
+            sonuclar = []
+            adlar = dict(wpqr_adlari)
+            for x, carpan, asil in hazir:
+                try:
+                    sonuclar.append(ice_aktar(x, carpan, adlar, ac, asil))
+                except Exception as e:
+                    sonuclar.append(f"{x['numara']}: aktarılamadı ({hata_metni(e)}).")
+            st.session_state["wps_aktarim"] = sonuclar
+            st.session_state["wps_yukle_sayac"] = sayac + 1
+            bildir("İçe aktarma tamamlandı; ayrıntı 'Hazır WPS dosyası yükle' bölümünde.")
 
 
 def onaylayan_adi(p):
@@ -247,7 +447,7 @@ def yeni_prosedur(prosedurler):
             ):
                 kayit[alan] = eski.get(alan)
             kayit["form"] = {
-                k: v for k, v in (eski.get("form") or {}).items() if k not in ("rev", "iwe_no")
+                k: v for k, v in (eski.get("form") or {}).items() if k not in ("rev", "iwe_no", "asil_dosya")
             }
         try:
             yeni = sb().table("prosedur").insert(kayit).execute().data[0]
@@ -283,173 +483,18 @@ def durum_paneli(p, yazabilir):
     bildir(f"{p['numara']}: durum '{hedef}' oldu.")
 
 
-def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
-    malzemeler, dolgular, gazlar, wpqr_adlari = listeler
-    ver = st.session_state.get("wps_ver", 0)
-    a = f"{p['id']}_{ver}"
-
-    def metin_alanlari(alanlar):
-        sutunlar = st.columns(2)
-        sonuc = {}
-        for i, (anahtar, baslik) in enumerate(alanlar):
-            varsayilan = form.get(anahtar) or ""
-            if anahtar == "yontem" and not varsayilan:
-                varsayilan = "135-ROBOT" if p["mekanizasyon"] == "robot" else "135-MANUEL"
-            sonuc[anahtar] = sutunlar[i % 2].text_input(
-                baslik, value=varsayilan, key=f"{anahtar}_{a}", disabled=kilitli
-            )
-        return sonuc
-
-    def liste(sutun, baslik, secenekler, deger, anahtar):
-        idler = [None] + list(secenekler)
-        return sutun.selectbox(
-            baslik,
-            idler,
-            index=idler.index(deger) if deger in idler else 0,
-            format_func=lambda i: "— seçilmedi —" if i is None else secenekler[i],
-            key=f"{anahtar}_{a}",
-            disabled=kilitli,
-        )
-
-    def radyo(baslik, secenekler, anahtar):
-        deger = form.get(anahtar)
-        return st.radio(
-            baslik,
-            secenekler,
-            index=secenekler.index(deger) if deger in secenekler else None,
-            horizontal=True,
-            key=f"{anahtar}_{a}",
-            disabled=kilitli,
-        )
-
-    with st.form(f"wps_{a}"):
-        t1, t2, t3, t4, t5 = st.tabs(
-            ["1. Genel bilgiler", "2. Çizimler", "3. Paso parametreleri", "4. Gaz ve teknik", "5. Isıl işlem ve onay"]
-        )
-        with t1:
-            c1, c2 = st.columns(2)
-            tur = c1.selectbox(
-                "Tür", TUR_SECENEKLERI, index=TUR_SECENEKLERI.index(p["tur"]), key=f"tur_{a}", disabled=kilitli
-            )
-            wpqr = liste(c2, "Dayanak WPQR (en fazla bir)", wpqr_adlari, wpqr_id, "wpqr")
-            malzeme_id = liste(c1, "Malzeme grubu", malzemeler, p.get("malzeme_grubu_id"), "malzeme_id")
-            dolgu_id = liste(c2, "Dolgu malzemesi (kayıt)", dolgular, p.get("dolgu_malzemesi_id"), "dolgu_id")
-            gaz_id = liste(c1, "Koruyucu gaz (kayıt)", gazlar, p.get("koruma_gazi_id"), "gaz_id")
-            genel = metin_alanlari(GENEL_ALANLAR)
-            kalinlik_metni = st.text_area(
-                "Kalınlık kapsamı (formda görünecek metin)",
-                value=form.get("kalinlik_metni") or "",
-                key=f"kalinlik_metni_{a}",
-                disabled=kilitli,
-            )
-            s1, s2 = st.columns(2)
-            kal_min = s1.number_input(
-                "Kalınlık alt (mm)", value=p.get("kalinlik_min_mm"), min_value=0.0, key=f"kmin_{a}", disabled=kilitli
-            )
-            kal_max = s2.number_input(
-                "Kalınlık üst (mm)", value=p.get("kalinlik_max_mm"), min_value=0.0, key=f"kmax_{a}", disabled=kilitli
-            )
-        with t2:
-            yuklenen = {}
-            for anahtar, baslik in (("cizim_agiz", "Kaynak ağzı çizimi"), ("cizim_sira", "Kaynak sırası çizimi")):
-                st.markdown(f"**{baslik}**")
-                if form.get(anahtar):
-                    try:
-                        st.image(resim_indir(form[anahtar]), width=350)
-                    except Exception:
-                        st.warning("Kayıtlı çizim okunamadı.")
-                else:
-                    st.caption("Henüz çizim yüklenmedi.")
-                yuklenen[anahtar] = st.file_uploader(
-                    f"{baslik}: yeni dosya",
-                    type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"],
-                    key=f"{anahtar}_{a}",
-                    disabled=kilitli,
-                )
-        with t3:
-            st.caption(
-                "Her paso bir satır. Yeni paso için tablonun altındaki boş satırı kullanın. "
-                "Hız birimi mm/dk'dır. Isı girdisi kaydettikten sonra hesaplanır."
-            )
-            tablo = st.data_editor(
-                paso_tablosu(p, form),
-                num_rows="fixed" if kilitli else "dynamic",
-                hide_index=True,
-                key=f"paso_{a}",
-                disabled=kilitli,
-                column_config={
-                    an: (st.column_config.NumberColumn if sayi else st.column_config.TextColumn)(bas)
-                    for an, bas, sayi in PASO_ALANLARI
-                },
-            )
-        with t4:
-            gaz = metin_alanlari(GAZ_ALANLARI)
-            paso_tipi = radyo("Paso özelliği", PASO_TIPI, "paso_tipi")
-            yarma = radyo("Arkadan yarma", EVET_HAYIR, "arkadan_yarma")
-            destek = radyo("Kök destek parçası", EVET_HAYIR, "kok_destek")
-        with t5:
-            isil = metin_alanlari(ISIL_ALANLAR)
-        kaydet = st.form_submit_button("Formu kaydet", type="primary", disabled=kilitli)
-
-    if not kaydet:
-        return
-    pasolar = pasolari_oku(tablo)
-    hatalar = [aralik_hatasi("Kalınlık", kal_min, kal_max)]
-    for i, x in enumerate(pasolar, start=1):
-        for ad, alan in (("Akım", "akim"), ("Gerilim", "gerilim"), ("Hız", "hiz")):
-            hatalar.append(aralik_hatasi(f"{i}. paso {ad}", x[f"{alan}_min"], x[f"{alan}_max"]))
-    hatalar = [h for h in hatalar if h]
-    if hatalar:
-        for h in hatalar:
-            st.error(h)
-        return
-
-    yeni_form = dict(form)
-    yeni_form.update({**genel, **gaz, **isil})
-    yeni_form.update(
-        kalinlik_metni=kalinlik_metni,
-        pasolar=pasolar,
-        paso_tipi=paso_tipi,
-        arkadan_yarma=yarma,
-        kok_destek=destek,
-    )
-    try:
-        for anahtar, dosya in yuklenen.items():
-            if dosya is not None:
-                yeni_form[anahtar] = cizim_yukle(p["id"], dosya)
-        sonuc = (
-            sb().table("prosedur")
-            .update(
-                {
-                    "tur": tur,
-                    "malzeme_grubu_id": malzeme_id,
-                    "dolgu_malzemesi_id": dolgu_id,
-                    "koruma_gazi_id": gaz_id,
-                    "kalinlik_min_mm": kal_min,
-                    "kalinlik_max_mm": kal_max,
-                    "form": yeni_form,
-                    **genel_araliklar(pasolar),
-                }
-            )
-            .eq("id", p["id"])
-            .execute()
-            .data
-        )
-        if not sonuc:
-            st.error("Kaydedilemedi: bu işlem için yetkiniz yok.")
-            return
-        if wpqr != wpqr_id:
-            sb().table("prosedur_wpqr").delete().eq("prosedur_id", p["id"]).execute()
-            if wpqr is not None:
-                sb().table("prosedur_wpqr").insert({"prosedur_id": p["id"], "wpqr_id": wpqr}).execute()
-    except Exception as e:
-        st.error(f"Kaydedilemedi: {hata_metni(e)}")
-        return
-    bildir("Form kaydedildi.")
-
-
 def cikti_bolumu(p, form, wpqr_no, k):
     st.markdown("**Çıktı**")
+    if form.get("asil_dosya") and st.button("Yüklenen asıl dosyayı getir", key=f"asil_{p['id']}"):
+        try:
+            st.download_button(
+                "Asıl dosyayı indir",
+                sb().storage.from_(BUCKET).download(form["asil_dosya"]),
+                file_name=f"{p['numara']}_asil.xlsx",
+                key=f"asil_indir_{p['id']}",
+            )
+        except Exception as e:
+            st.error(f"Dosya alınamadı: {hata_metni(e)}")
     anahtar = f"wps_excel_{p['id']}"
     if st.button("Excel çıktısını hazırla", key=f"haz_{p['id']}"):
         try:
@@ -492,11 +537,6 @@ def ekran():
 
     try:
         malzemeler = harita("malzeme_grubu", lambda s: f"{s['grup_kodu']} [{s['durum']}]")
-        dolgular = harita(
-            "dolgu_malzemesi",
-            lambda s: f"{s['sinif']}" + (f", ⌀{s['cap_mm']} mm" if s["cap_mm"] is not None else ""),
-        )
-        gazlar = harita("koruma_gazi", lambda s: s["sinif"])
         wpqr_adlari = {w["id"]: w["numara"] for w in oku("wpqr")}
         prosedurler = sorted(oku("prosedur"), key=lambda p: p["numara"])
         baglar = {
@@ -513,6 +553,7 @@ def ekran():
 
     if yazabilir:
         yeni_prosedur(prosedurler)
+        hazir_wps_yukle(prosedurler, wpqr_adlari)
     if not prosedurler:
         st.info("Henüz prosedür yok.")
         return
@@ -553,21 +594,8 @@ def ekran():
     if p["durum"] != "Taslak":
         st.info("Bu prosedür Taslak durumunda değil; form kilitli. Değişiklik için kopyasından yeni bir revizyon oluşturun.")
 
-    form_duzenle(p, form, (malzemeler, dolgular, gazlar, wpqr_adlari), wpqr_id, k, kilitli)
-
-    if form.get("pasolar"):
-        st.markdown("**Paso ısı girdileri (kJ/mm)**")
-        if k is None:
-            st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {"Paso": x.get("ad") or f"{i}. paso", "Isı girdisi": aralik(*isi_girdisi(x, k))
-                     if None not in isi_girdisi(x, k) else ""}
-                    for i, x in enumerate(form["pasolar"], start=1)
-                ]
-            ),
-            hide_index=True,
-        )
+    if k is None:
+        st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
+    form_duzenle(p, form, (malzemeler, wpqr_adlari), wpqr_id, k, kilitli)
     durum_paneli(p, yazabilir)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
