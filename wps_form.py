@@ -250,8 +250,8 @@ def excel_uret(v):
     cift(
         "Gaz Özellikleri\nDesignation Gas",
         [
-            (kutu(bool(f.get("gaz_sinif")), "Koruma / Shielding"), m("gaz_sinif"), m("gaz_marka")),
-            (kutu(bool(f.get("altlik_gaz_sinif")), "Altlık / Backing"), m("altlik_gaz_sinif"), m("altlik_gaz_marka")),
+            (kutu(f.get("gaz_koruma_sec", bool(f.get("gaz_sinif"))), "Koruma / Shielding"), m("gaz_sinif"), m("gaz_marka")),
+            (kutu(f.get("gaz_altlik_sec", bool(f.get("altlik_gaz_sinif"))), "Altlık / Backing"), m("altlik_gaz_sinif"), m("altlik_gaz_marka")),
         ],
         "Paso Özellikleri\nPass Information",
         [kutu(tip == "Düz paso", "Düz Paso / Stringer Bead"), kutu(tip == "Dalgalı paso", "Dalgalı Paso / Weave Bead")],
@@ -259,8 +259,8 @@ def excel_uret(v):
     cift(
         "Flux Tipi\nFlux Type",
         [
-            (kutu(bool(f.get("flux_sinif")), "Koruma / Shielding"), m("flux_sinif"), m("flux_marka")),
-            (kutu(False, "Altlık / Backing"), "N.A.", "N.A."),
+            (kutu(f.get("flux_koruma_sec"), "Koruma / Shielding"), m("flux_sinif"), m("flux_marka")),
+            (kutu(f.get("flux_altlik_sec"), "Altlık / Backing"), "N.A.", "N.A."),
         ],
         "Max Paso Genişliği (mm)\nMax Width of Run",
         [m("paso_genisligi")],
