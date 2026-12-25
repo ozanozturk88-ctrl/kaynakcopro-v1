@@ -1,6 +1,7 @@
 # WPS-PWPS dökümanları sayfası
 
 import base64
+import json
 import re
 import uuid
 from pathlib import Path
@@ -15,6 +16,7 @@ from varyant import sayfalar_halinde
 from wps_form import (
     PASO_ALANLARI,
     excel_uret,
+    form_mm_sn,
     genel_araliklar,
 )
 from wps_yukle import dosya_oku, numara_anahtari, wpqr_bul, wpqr_numarasi
@@ -32,6 +34,25 @@ def aralik(alt, ust):
     sol = "?" if alt is None else f"{round(alt, 3):g}"
     sag = "?" if ust is None else f"{round(ust, 3):g}"
     return f"{sol} – {sag}"
+
+
+def hiz_aralik(alt, ust):
+    """Veritabanındaki mm/dk değerlerini mm/sn olarak gösterir."""
+    return aralik(*(None if x is None else round(x / 60, 2) for x in (alt, ust)))
+
+
+def listeler_oku():
+    """Açılır listeler; kaynak yöntemleri Kaynak Haritası'ndaki listeden gelir."""
+    listeler = json.loads(
+        (Path(__file__).parent / "wps_listeler.json").read_text(encoding="utf-8")
+    )
+    try:
+        secenekler = sorted(oku("secenek"), key=lambda s: (s["sira"], s["id"]))
+        yontemler = [s["deger"] for s in secenekler if s["kategori"] == "kaynak_yontemi"]
+    except Exception:
+        yontemler = []
+    listeler["yontem"] = yontemler or listeler["yontem_yedek"]
+    return listeler
 
 
 def aralik_hatasi(ad, alt, ust):
@@ -54,8 +75,8 @@ def k_paneli():
 
     with st.expander("Isı girdisi hesabı ve katsayı (k) ayarı", expanded=k is None):
         st.caption(
-            "Formül: Q = k × U × I × 60 / (v × 1000)  [kJ/mm]  "
-            "(U: gerilim V, I: akım A, v: hız mm/dk). "
+            "Formül: Q = k × U × I / (v × 1000)  [kJ/mm]  "
+            "(U: gerilim V, I: akım A, v: ilerleme hızı mm/sn). "
             "Alt değer: en düşük U ve I ile en yüksek v. "
             "Üst değer: en yüksek U ve I ile en düşük v."
         )
@@ -71,12 +92,16 @@ def k_paneli():
 
         if st.session_state["kullanici"]["rol"] == "muhendis":
             with st.form("k_formu", clear_on_submit=True):
-                yeni_k = st.number_input("Yeni k değeri", value=None, min_value=0.0, max_value=1.0)
+                yeni_k = st.text_input("Yeni k değeri (0 ile 1 arası; virgül ya da nokta)")
                 dogrulandi = st.checkbox("Bu değeri kendi standardımdan doğruladım")
                 kaydet_k = st.form_submit_button("k değerini kaydet")
             if kaydet_k:
-                if yeni_k is None:
-                    st.error("Bir k değeri girin.")
+                try:
+                    yeni_k = float(yeni_k.strip().replace(",", "."))
+                except ValueError:
+                    yeni_k = None
+                if yeni_k is None or not 0 < yeni_k <= 1:
+                    st.error("k için 0 ile 1 arasında bir sayı girin.")
                 else:
                     try:
                         sb().table("ayar").upsert(
@@ -88,9 +113,9 @@ def k_paneli():
                             },
                             on_conflict="anahtar",
                         ).execute()
-                        st.success("k değeri kaydedildi, tüm WPS ısı girdileri yeniden hesaplandı.")
-                    except Exception:
-                        st.error("k değeri kaydedilemedi.")
+                        st.success("k değeri kaydedildi.")
+                    except Exception as e:
+                        st.error(f"k değeri kaydedilemedi: {getattr(e, 'message', None) or e}")
         else:
             st.caption("k değerini yalnızca kaynak mühendisi değiştirebilir.")
 
@@ -156,8 +181,6 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
     malzemeler, wpqr_adlari = listeler
     ver = st.session_state.get("wps_ver", 0)
     baslangic = dict(form)
-    if not baslangic.get("yontem"):
-        baslangic["yontem"] = "135-ROBOT" if p["mekanizasyon"] == "robot" else "135-MANUEL"
     if not baslangic.get("pasolar"):  # eski kayıtlar: mevcut aralıklardan tek paso
         baslangic["pasolar"] = [
             {
@@ -170,6 +193,8 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
                 "hiz_max": p.get("hiz_max_mm_dk"),
             }
         ]
+        baslangic.pop("hiz_birimi", None)
+    baslangic = form_mm_sn(baslangic)
     gelen = wps_editor(
         anahtar=f"{p['id']}_{ver}_{p['durum']}",
         numara=p["numara"],
@@ -177,6 +202,8 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
         form=baslangic,
         kilitli=kilitli,
         k=k,
+        listeler=listeler_oku(),
+        ek="ROBOT" if p["mekanizasyon"] == "robot" else "MANUEL",
         wpqr_id=wpqr_id,
         wpqrlar=sorted(wpqr_adlari.items(), key=lambda x: x[1]),
         malzeme_id=p.get("malzeme_grubu_id"),
@@ -197,6 +224,7 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
         yeni_form = dict(gelen["form"])
         pasolar = pasolari_oku(yeni_form.get("pasolar") or [])
         yeni_form["pasolar"] = pasolar
+        yeni_form["hiz_birimi"] = "mm/sn"
         kal_min = sayiya(gelen["kal_min"], "Kalınlık alt")
         kal_max = sayiya(gelen["kal_max"], "Kalınlık üst")
         hatalar = [aralik_hatasi("Kalınlık", kal_min, kal_max)]
@@ -242,17 +270,19 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
     bildir("Form kaydedildi.")
 
 
-HIZ_BIRIMI = {"mm/dk": 1.0, "mm/s": 60.0, "cm/dk": 10.0}
+# Dosyadaki birimden mm/sn'ye çarpan
+HIZ_BIRIMI = {"mm/sn": 1.0, "mm/dk": 1 / 60, "cm/dk": 1 / 6}
 
 
 def ice_aktar(kayit, carpan, wpqr_adlari, wpqr_ac, asil):
     """Okunan tek bir WPS'i kaydeder; sonuç cümlesini döner."""
     form = dict(kayit["form"])
+    form["hiz_birimi"] = "mm/sn"
     form["pasolar"] = [dict(x) for x in form["pasolar"]]
     for paso in form["pasolar"]:
         for a in ("hiz_min", "hiz_max"):
             if paso.get(a) is not None:
-                paso[a] = round(paso[a] * carpan, 1)
+                paso[a] = round(paso[a] * carpan, 2)
     yeni = (
         sb().table("prosedur")
         .insert(
@@ -366,20 +396,17 @@ def hazir_wps_yukle(prosedurler, wpqr_adlari):
                 hizlar = [
                     p[a] for p in x["form"]["pasolar"] for a in ("hiz_min", "hiz_max") if p[a] is not None
                 ]
-                birim = "mm/dk"
+                birim = "mm/sn"
                 if hizlar:
                     supheli = max(hizlar) < 30
                     birim = st.selectbox(
                         f"Dosyadaki hız değerleri ({min(hizlar):g} – {max(hizlar):g}) hangi birimde?",
                         list(HIZ_BIRIMI),
-                        index=1 if supheli else 0,
+                        index=0 if supheli else 1,
                         key=f"birim_{sayac}_{i}_{j}",
                     )
                     if supheli:
-                        st.warning(
-                            "Değerler mm/dk için çok küçük; mm/s olarak önerildi. Kontrol edin, "
-                            "program mm/dk'ya çevirir."
-                        )
+                        st.caption("Değerler küçük olduğu için mm/sn önerildi; kontrol edin.")
                 hazir.append((x, HIZ_BIRIMI[birim], d.getvalue()))
         if not hazir:
             return

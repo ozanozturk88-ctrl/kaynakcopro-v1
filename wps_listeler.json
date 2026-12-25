@@ -1,0 +1,35 @@
+{
+  "not": "WPS açılır listeleri. Kodun dışındadır, buradan düzenlenir. [değer, listede görünen açıklama]; forma yalnızca değer yazılır. Açıklamalar kullanıcının listesidir, lisanslı standarttan doğrulanmalıdır.",
+  "birlesim_tipi": [["BW","Alın birleştirme"],["FW","Köşe birleştirme"],["L","Bindirme birleştirme"],["E","Aynı hizada birleştirme"]],
+  "pozisyon": [["PA","Oluk (düz) pozisyon"],["PB","Yatay köşe pozisyonu"],["PC","Yatay pozisyon (korniş)"],["PD","Tavan köşe pozisyonu"],["PE","Tavan pozisyonu"],["PF","Dikey yukarı pozisyon"],["PG","Dikey aşağı pozisyon"]],
+  "marka": [["magmaweld",""],["Gedik Kaynak",""],["Askaynak",""],["Oerlikon",""],["ESAB",""],["Böhler Welding",""],["Kobelco",""],["Hyundai",""]],
+  "ebat": [["0.6",""],["0.8",""],["0.9",""],["1.0",""],["1.2",""],["1.6",""],["2.0",""],["2.4",""],["3.2",""],["4.0",""],["5.0",""]],
+  "sinif": [
+    ["G 3Si1","SG2 · en yaygın genel amaçlı tel"],
+    ["G 4Si1 / ER70S-6","SG3 · yüksek silis-manganlı, yüksek akışkanlık"],
+    ["G 2Ti / ER70S-2","Paslı ve kirli yüzeyler için mikro alaşımlı"],
+    ["W 3Si1 / ER70S-6",""],
+    ["W 2Si / ER70S-3",""],
+    ["T 46 2 P M 1 H5 / E71T-1M","Rutil özlü tel"],
+    ["T 46 4 B M 3 H5 / E70T-5","Bazik özlü tel"],
+    ["G/W 19 9 L Si / ER308LSi","304 kalite paslanmaz"],
+    ["G/W 19 12 3 L Si / ER316LSi","316 kalite asit dayanımlı paslanmaz"],
+    ["G/W 23 12 L Si / ER309LSi","Farklı çelikler (karbon + paslanmaz)"],
+    ["G/W 18 8 Mn / ER307","Zor kaynaklanan ve zırh çelikleri"],
+    ["T 19 9 L R M 3 / E308LT1-1",""],
+    ["T 19 12 3 L R M 3 / E316LT1-1",""],
+    ["S Al 4043 / ER4043","AlSi5 · 6000 serisi ve dökümler"],
+    ["S Al 5356 / ER5356","AlMg5 · yüksek mukavemet, deniz suyu dayanımı"],
+    ["S Al 5183 / ER5183","AlMg4.5Mn · ağır yapısal alüminyum"],
+    ["G Mn3Ni1CrMo / ER100S-G","S690QL gibi yüksek mukavemetli çelikler"],
+    ["G Mn4Ni1.5CrMo / ER110S-G","S890QL / S960QL"],
+    ["G CrMo1Si / ER80S-G","13CrMo4-5 / P11 kazan çelikleri"],
+    ["G CrMo2Si / ER90S-G","10CrMo9-10 / P22 yüksek sıcaklık çelikleri"]
+  ],
+  "gaz": [
+    ["M20","Argon + %5–15 CO₂"],["M21","Argon + %15–25 CO₂"],["M22","Argon + %3–10 O₂"],["M24","Argon + %5–15 CO₂ + %0,5–3 O₂"],
+    ["M12","Argon + %0,5–5 CO₂"],["M13","Argon + %0,5–3 O₂"],["M14","Argon + %0,5–5 CO₂ + %0,5–3 O₂"],["I1","%100 saf argon"],
+    ["I3","Argon + helyum karışımı"],["C1","%100 saf CO₂"],["R1","Argon + %0,5–15 H₂"],["N5","Azot + %0,5–15 H₂"]
+  ],
+  "yontem_yedek": ["111","121","131","135","141"]
+}

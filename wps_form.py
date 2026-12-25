@@ -23,39 +23,66 @@ PASO_ALANLARI = [
     ("gerilim_min", "Volt alt", True),
     ("gerilim_max", "Volt üst", True),
     ("akim_turu", "Akım türü / kutup", False),
-    ("hiz_min", "Hız alt (mm/dk)", True),
-    ("hiz_max", "Hız üst (mm/dk)", True),
+    ("hiz_min", "Hız alt (mm/sn)", True),
+    ("hiz_max", "Hız üst (mm/sn)", True),
 ]
 EVET_HAYIR = ["Evet", "Hayır"]
 PASO_TIPI = ["Düz paso", "Dalgalı paso"]
 
 
+def form_mm_sn(form):
+    """Hızları mm/sn olan form kopyası döner. Eski kayıtlar mm/dk tutuyordu."""
+    if form.get("hiz_birimi") == "mm/sn":
+        return form
+    pasolar = [dict(p) for p in form.get("pasolar") or []]
+    for p in pasolar:
+        for a in ("hiz_min", "hiz_max"):
+            # 30'dan küçük değerler zaten mm/sn olarak yazılmıştır
+            if p.get(a) is not None and p[a] >= 30:
+                p[a] = round(p[a] / 60, 2)
+    return {**form, "pasolar": pasolar, "hiz_birimi": "mm/sn"}
+
+
+def _biri(paso, ilk, yedek):
+    return paso.get(ilk) if paso.get(ilk) is not None else paso.get(yedek)
+
+
 def isi_girdisi(paso, k):
-    """(alt, üst) kJ/mm. Alt: en düşük U,I ve en yüksek v; üst: tersi."""
+    """(alt, üst) kJ/mm. Q = k·U·I / (v·1000), v mm/sn (1 sn'de ilerlenen mm).
+
+    Alt: en düşük U, I ve en yüksek v; üst: tersi. Tek değer girildiyse
+    iki uçta da o değer kullanılır.
+    """
 
     def q(u, i, v):
         if None in (k, u, i, v) or not v:
             return None
-        return k * u * i * 60 / (v * 1000)
+        return k * u * i / (v * 1000)
 
     return (
-        q(paso.get("gerilim_min"), paso.get("akim_min"), paso.get("hiz_max")),
-        q(paso.get("gerilim_max"), paso.get("akim_max"), paso.get("hiz_min")),
+        q(_biri(paso, "gerilim_min", "gerilim_max"), _biri(paso, "akim_min", "akim_max"),
+          _biri(paso, "hiz_max", "hiz_min")),
+        q(_biri(paso, "gerilim_max", "gerilim_min"), _biri(paso, "akim_max", "akim_min"),
+          _biri(paso, "hiz_min", "hiz_max")),
     )
 
 
 def genel_araliklar(pasolar):
-    """Tüm pasoların en düşük / en yüksek değerleri (prosedür tablosuna yazılır)."""
+    """Tüm pasoların en düşük / en yüksek değerleri (prosedür tablosuna yazılır).
+
+    Girdi hızı mm/sn'dir; veritabanı sütunu mm/dk tuttuğu için 60 ile çarpılır.
+    """
     sonuc = {}
-    for alan, sutun_alt, sutun_ust in (
-        ("akim", "akim_min_a", "akim_max_a"),
-        ("gerilim", "gerilim_min_v", "gerilim_max_v"),
-        ("hiz", "hiz_min_mm_dk", "hiz_max_mm_dk"),
+    for alan, sutun_alt, sutun_ust, carpan in (
+        ("akim", "akim_min_a", "akim_max_a", 1),
+        ("gerilim", "gerilim_min_v", "gerilim_max_v", 1),
+        ("hiz", "hiz_min_mm_dk", "hiz_max_mm_dk", 60),
     ):
-        altlar = [p[f"{alan}_min"] for p in pasolar if p.get(f"{alan}_min") is not None]
-        ustler = [p[f"{alan}_max"] for p in pasolar if p.get(f"{alan}_max") is not None]
-        sonuc[sutun_alt] = min(altlar) if altlar else None
-        sonuc[sutun_ust] = max(ustler) if ustler else None
+        degerler = [
+            p[a] for p in pasolar for a in (f"{alan}_min", f"{alan}_max") if p.get(a) is not None
+        ]
+        sonuc[sutun_alt] = round(min(degerler) * carpan, 2) if degerler else None
+        sonuc[sutun_ust] = round(max(degerler) * carpan, 2) if degerler else None
     return sonuc
 
 
@@ -127,7 +154,7 @@ class _Sayfa:
 
 def excel_uret(v):
     """v: prosedur, form, wpqr_no, k, cizim_agiz, cizim_sira (bayt), onaylayan."""
-    p, f = v["prosedur"], v["form"]
+    p, f = v["prosedur"], form_mm_sn(v["form"])
     m = lambda anahtar: f.get(anahtar) or "N.A."
     wb = Workbook()
     ws = wb.active
@@ -187,7 +214,7 @@ def excel_uret(v):
     for alan, ust, alt in (
         ("E:F", "Amper (A)", "Current"),
         ("G:H", "Voltaj (V)", "Voltage"),
-        ("J:K", "Hız (mm/dk)", "Travel Speed (mm/min)"),
+        ("J:K", "Hız (mm/sn)", "Travel Speed (mm/s)"),
         ("L:M", "Isı Girdisi (kJ/mm)", "Heat Input"),
     ):
         a, b = alan.split(":")
@@ -206,7 +233,7 @@ def excel_uret(v):
             paso.get("akim_turu"), paso.get("hiz_min"), paso.get("hiz_max"),
         ]
         for i, deger in enumerate(sutunlar, start=1):
-            s.yaz(f"{get_column_letter(i)}{r}", _sayi(deger))
+            s.yaz(f"{get_column_letter(i)}{r}", _sayi(deger), bicim="0.0" if i == 3 else None)
         s.yaz(f"L{r}", _sayi(alt), bicim="0.00")
         s.yaz(f"M{r}", _sayi(ust), bicim="0.00")
         ws.row_dimensions[r].height = 30

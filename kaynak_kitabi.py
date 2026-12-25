@@ -67,6 +67,11 @@ def tr_sayi(x, ondalik=None):
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def mm_sn(x):
+    """Veritabanındaki mm/dk hızını mm/sn'ye çevirir."""
+    return None if x is None else round(x / 60, 2)
+
+
 def aralik(a, b, birim=""):
     if a is None and b is None:
         return ""
@@ -736,7 +741,7 @@ def pdf_uret(veri, revizyon=None, hazirlayan=""):
             (lambda d: f"{d.get('sinif', '')} {tr_sayi(d.get('cap_mm'), 1) if d.get('cap_mm') is not None else ''}".strip())(v["dolgu"].get(p.get("dolgu_malzemesi_id")) or {}),
             adi(v["gaz"], p.get("koruma_gazi_id"), "sinif"),
             aralik(p.get("akim_min_a"), p.get("akim_max_a"), "A"), aralik(p.get("gerilim_min_v"), p.get("gerilim_max_v"), "V"),
-            aralik(p.get("hiz_min_mm_dk"), p.get("hiz_max_mm_dk"), "mm/dk"),
+            aralik(mm_sn(p.get("hiz_min_mm_dk")), mm_sn(p.get("hiz_max_mm_dk")), "mm/sn"),
             aralik(p.get("isi_girdisi_min_kj_mm"), p.get("isi_girdisi_max_kj_mm"), "kJ/mm"), p["durum"],
         ])
     kt.tablo("WPS / pWPS bilgileri", "Bu kitaptaki kaynaklarda kullanılan prosedürler",
@@ -751,7 +756,7 @@ def pdf_uret(veri, revizyon=None, hazirlayan=""):
             (lambda d: f"{d.get('sinif', '')} {tr_sayi(d.get('cap_mm'), 1) if d.get('cap_mm') is not None else ''}".strip())(v["dolgu"].get(w.get("dolgu_malzemesi_id")) or {}),
             adi(v["gaz"], w.get("koruma_gazi_id"), "sinif"),
             aralik(w.get("akim_min_a"), w.get("akim_max_a"), "A"), aralik(w.get("gerilim_min_v"), w.get("gerilim_max_v"), "V"),
-            aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk"), "mm/dk"),
+            aralik(mm_sn(w.get("hiz_min_mm_dk")), mm_sn(w.get("hiz_max_mm_dk")), "mm/sn"),
             aralik(w.get("isi_girdisi_min_kj_mm"), w.get("isi_girdisi_max_kj_mm"), "kJ/mm"),
             str(w.get("tarih") or ""), w.get("sonuc_ozeti") or "", w["durum"],
         ])

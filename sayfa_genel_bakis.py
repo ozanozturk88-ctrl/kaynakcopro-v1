@@ -8,7 +8,7 @@ import streamlit as st
 
 from ilerleme import proje_ilerlemesi, zaman_cizelgesi
 from ortak import MEKANIZASYON_ADI, TUR_ADI
-from sayfa_prosedur import aralik
+from sayfa_prosedur import aralik, hiz_aralik
 from uyarilar import uyari_paneli
 from teknik_resim import proje_resimleri_goster
 from testdurum import isik, ozet, ozet_metni, test_nr_metni, testleri_birlestir
@@ -567,7 +567,7 @@ def sekme_wpqr(d):
                 "Kalınlık (mm)": w["kalinlik_mm"],
                 "Akım (A)": aralik(w.get("akim_min_a"), w.get("akim_max_a")),
                 "Gerilim (V)": aralik(w.get("gerilim_min_v"), w.get("gerilim_max_v")),
-                "Hız (mm/dk)": aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")),
+                "Hız (mm/sn)": hiz_aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")),
                 "Isı girdisi (kJ/mm)": aralik(
                     w.get("isi_girdisi_min_kj_mm"), w.get("isi_girdisi_max_kj_mm")
                 ),
@@ -676,7 +676,7 @@ def sekme_wps(d):
                 "Kalınlık (mm)": aralik(p["kalinlik_min_mm"], p["kalinlik_max_mm"]),
                 "Akım (A)": aralik(p["akim_min_a"], p["akim_max_a"]),
                 "Gerilim (V)": aralik(p["gerilim_min_v"], p["gerilim_max_v"]),
-                "Hız (mm/dk)": aralik(p["hiz_min_mm_dk"], p["hiz_max_mm_dk"]),
+                "Hız (mm/sn)": hiz_aralik(p["hiz_min_mm_dk"], p["hiz_max_mm_dk"]),
                 "Isı girdisi (kJ/mm)": aralik(
                     p.get("isi_girdisi_min_kj_mm"), p.get("isi_girdisi_max_kj_mm")
                 ),
@@ -705,8 +705,8 @@ def wps_detayi(d, p):
     if wpqr is None:
         st.warning("Bu prosedürün dayanak WPQR'ı bağlanmamış.")
 
-    def w_aralik(alt, ust):
-        return aralik(wpqr.get(alt), wpqr.get(ust)) if wpqr else "—"
+    def w_aralik(alt, ust, goster=aralik):
+        return goster(wpqr.get(alt), wpqr.get(ust)) if wpqr else "—"
 
     kalinlik = ""
     if wpqr is not None and wpqr["kalinlik_mm"] is not None:
@@ -723,9 +723,9 @@ def wps_detayi(d, p):
             "WPQR (test)": w_aralik("gerilim_min_v", "gerilim_max_v"),
         },
         {
-            "Parametre": "Hız (mm/dk)",
-            "WPS aralığı": aralik(p["hiz_min_mm_dk"], p["hiz_max_mm_dk"]),
-            "WPQR (test)": w_aralik("hiz_min_mm_dk", "hiz_max_mm_dk"),
+            "Parametre": "Hız (mm/sn)",
+            "WPS aralığı": hiz_aralik(p["hiz_min_mm_dk"], p["hiz_max_mm_dk"]),
+            "WPQR (test)": w_aralik("hiz_min_mm_dk", "hiz_max_mm_dk", hiz_aralik),
         },
         {
             "Parametre": "Isı girdisi (kJ/mm)",

@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from ortak import harita, oku, sb, secim
-from sayfa_prosedur import aralik, aralik_hatasi
+from sayfa_prosedur import aralik, aralik_hatasi, hiz_aralik
 
 
 def ekran():
@@ -43,8 +43,8 @@ def ekran():
         ger_min = g1.number_input("Gerilim alt (V)", value=None, min_value=0.0)
         ger_max = g2.number_input("Gerilim üst (V)", value=None, min_value=0.0)
         h1, h2 = st.columns(2)
-        hiz_min = h1.number_input("Hız alt (mm/dk)", value=None, min_value=0.0)
-        hiz_max = h2.number_input("Hız üst (mm/dk)", value=None, min_value=0.0)
+        hiz_min = h1.number_input("Hız alt (mm/sn)", value=None, min_value=0.0)
+        hiz_max = h2.number_input("Hız üst (mm/sn)", value=None, min_value=0.0)
         i1, i2 = st.columns(2)
         isi_min = i1.number_input("Isı girdisi alt (kJ/mm), elle", value=None, min_value=0.0)
         isi_max = i2.number_input("Isı girdisi üst (kJ/mm), elle", value=None, min_value=0.0)
@@ -82,8 +82,8 @@ def ekran():
                         "akim_max_a": akim_max,
                         "gerilim_min_v": ger_min,
                         "gerilim_max_v": ger_max,
-                        "hiz_min_mm_dk": hiz_min,
-                        "hiz_max_mm_dk": hiz_max,
+                        "hiz_min_mm_dk": None if hiz_min is None else round(hiz_min * 60, 2),
+                        "hiz_max_mm_dk": None if hiz_max is None else round(hiz_max * 60, 2),
                         "isi_girdisi_min_kj_mm": isi_min,
                         "isi_girdisi_max_kj_mm": isi_max,
                         "tarih": tarih.isoformat() if tarih else None,
@@ -116,7 +116,7 @@ def ekran():
                 "Gaz": gazlar.get(w["koruma_gazi_id"], ""),
                 "Akım (A)": aralik(w.get("akim_min_a"), w.get("akim_max_a")),
                 "Gerilim (V)": aralik(w.get("gerilim_min_v"), w.get("gerilim_max_v")),
-                "Hız (mm/dk)": aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")),
+                "Hız (mm/sn)": hiz_aralik(w.get("hiz_min_mm_dk"), w.get("hiz_max_mm_dk")),
                 "Isı girdisi (kJ/mm)": aralik(
                     w.get("isi_girdisi_min_kj_mm"), w.get("isi_girdisi_max_kj_mm")
                 ),
