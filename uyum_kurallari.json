@@ -1,0 +1,5 @@
+{
+ "not": "WPS-WPQR uygunluk ayarları (kullanıcının kuralı, standarttan doğrulanmalı). grup_sirasi: soldan sağa; WPQR'daki grup, kendisi ve solundakileri kapsar. Listede olmayan gruplarda birebir eşitlik aranır.",
+ "isi_toleransi": 0.15,
+ "grup_sirasi": ["1.1","1.2","1.3","1.4","2.1","2.2","3.1","3.2"]
+}

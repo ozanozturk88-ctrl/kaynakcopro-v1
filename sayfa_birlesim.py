@@ -77,7 +77,7 @@ def ekran():
     prosedur_numaralari = {p["id"]: p["numara"] for p in prosedurler}
     # Kaynağa yalnızca onaylı (ya da yürürlükteki) ve WPQR bağlı WPS atanabilir
     prosedur_etiketleri = {
-        p["id"]: f"{p['numara']} ({p['durum']})"
+        p["id"]: f"{p['numara']} · {MEKANIZASYON_ADI.get(p['mekanizasyon'], '?')} ({p['durum']})"
         for p in sorted(prosedurler, key=lambda x: x["numara"])
         if p["tur"] == "WPS"
         and p["durum"] in ("Onaylandı", "Yürürlükte")
@@ -138,6 +138,16 @@ def ekran():
         testler_kaynak = {}
         st.warning("Test bilgileri okunamadı.")
 
+    mek_farkli = sum(
+        1 for k in kaynaklar
+        if k["mekanizasyon"] and wps_baglari.get(k["id"]) is not None
+        and any(
+            p["id"] == wps_baglari[k["id"]] and p["mekanizasyon"] != k["mekanizasyon"]
+            for p in prosedurler
+        )
+    )
+    if mek_farkli:
+        st.warning(f"{mek_farkli} kaynakta WPS'in mekanizasyonu (robot/manuel) kaynakla uyuşmuyor.")
     onaysiz = sum(
         1 for k in kaynaklar
         if wps_baglari.get(k["id"]) is not None and wps_baglari[k["id"]] not in prosedur_etiketleri
@@ -479,9 +489,22 @@ def ekran():
             e1, e2 = st.columns(2)
             seri = e1.text_input("Seri no", key=f"tb_seri_{anahtar}")
             kabin = e2.text_input("Kabin no", key=f"tb_kabin_{anahtar}")
+            # Robot kaynağa robot WPS'i, manuel kaynağa manuel WPS'i
+            prosedur_mek = {p["id"]: p["mekanizasyon"] for p in prosedurler}
+            secili_mek = {
+                k["mekanizasyon"] for k in hedef if k["id"] in secili_idler and k["mekanizasyon"]
+            }
+            wps_secenekleri = [
+                i for i in prosedur_etiketleri
+                if len(secili_mek) != 1 or prosedur_mek[i] in secili_mek
+            ]
+            if len(secili_mek) > 1:
+                st.warning("Seçili kaynaklarda hem robot hem manuel var; WPS'i ayrı ayrı atayın.")
+            elif secili_mek and not wps_secenekleri:
+                st.warning("Bu mekanizasyona uygun onaylı WPS yok.")
             wps = st.selectbox(
-                "WPS (yalnızca onaylı olanlar; atanınca yürürlüğe girer)",
-                [None] + list(prosedur_etiketleri.keys()),
+                "WPS (onaylı ve mekanizasyonu uygun olanlar; atanınca yürürlüğe girer)",
+                [None] + wps_secenekleri,
                 format_func=lambda i: yok if i is None else prosedur_etiketleri[i],
                 key=f"tb_wps_{anahtar}",
             )
@@ -548,13 +571,24 @@ def ekran():
             else:
                 sonuc = None
                 try:
-                    if wps is not None:  # önce atama: reddedilirse hiçbir şey değişmez
+                    if wps is not None:
+                        uyumsuz = [
+                            k["kaynak_no"] for k in hedef
+                            if k["id"] in secili_idler and (mek or k["mekanizasyon"])
+                            and (mek or k["mekanizasyon"]) != prosedur_mek[wps]
+                        ]
+                        if uyumsuz:
+                            raise ValueError(
+                                f"WPS mekanizasyonu uyuşmuyor: {', '.join(map(str, uyumsuz))}. "
+                                "Hiçbir değişiklik yapılmadı."
+                            )
+                    if degisiklik:
+                        sb().table("birlesim").update(degisiklik).in_("id", secili_idler).execute()
+                    if wps is not None:  # mekanizasyon yazıldıktan sonra atanır
                         sb().rpc(
                             "kaynak_wps_ata",
                             {"p_kaynaklar": [str(i) for i in secili_idler], "p_wps": str(wps)},
                         ).execute()
-                    if degisiklik:
-                        sb().table("birlesim").update(degisiklik).in_("id", secili_idler).execute()
                     if personel:
                         sb().table("birlesim_personel").delete().in_("birlesim_id", secili_idler).execute()
                         sb().table("birlesim_personel").insert(

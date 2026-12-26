@@ -12,6 +12,7 @@ import streamlit.components.v1 as components
 
 from ortak import MEKANIZASYON_ADI, harita, oku, sb
 from teknik_resim import BUCKET, resim_indir
+from uyum import kontrol, uygun_mu
 from varyant import sayfalar_halinde
 from wps_form import (
     PASO_ALANLARI,
@@ -248,7 +249,10 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
             .update(
                 {
                     "tur": gelen["tur"],
-                    "malzeme_grubu_id": gelen["malzeme_id"],
+                    "malzeme_grubu_id": next(
+                        (i for i, ad in malzemeler.items() if ad.split(" [")[0] == yeni_form.get("grup")),
+                        gelen["malzeme_id"],
+                    ),
                     "kalinlik_min_mm": kal_min,
                     "kalinlik_max_mm": kal_max,
                     "form": yeni_form,
@@ -529,7 +533,7 @@ def kaynaklari_tasi(p, eskiler, gerekce, gecersiz_yap):
     return metin
 
 
-def durum_paneli(p, yazabilir, prosedurler, wpqr_id):
+def durum_paneli(p, yazabilir, prosedurler, wpqr_id, sorun=0):
     st.markdown(f"**Onay durumu:** {p['durum']}")
     sira = DURUM_SIRASI.index(p["durum"]) if p["durum"] in DURUM_SIRASI else None
     if not yazabilir or sira is None:
@@ -578,12 +582,20 @@ def durum_paneli(p, yazabilir, prosedurler, wpqr_id):
                 horizontal=True,
             )
             gecersiz = st.checkbox("Cevap Evet ise eski revizyon Geçersiz yapılsın", value=True)
+        uyumsuz_onay = True
+        if hedef == "Onaylandı" and p["tur"] == "WPS" and sorun:
+            uyumsuz_onay = st.checkbox(
+                f"WPQR ile uyuşmayan {sorun} kriteri inceledim, yine de onaylıyorum"
+            )
         gerekce = st.text_input("Gerekçe (zorunlu)")
         gecir = st.form_submit_button(f"'{hedef}' durumuna geçir")
     if not gecir:
         return
     if not gerekce.strip():
         st.error("Gerekçe zorunludur.")
+        return
+    if not uyumsuz_onay:
+        st.error("Onaylamak için uyuşmayan kriterleri incelediğinizi işaretleyin.")
         return
     if sor and cevap is None:
         st.error("Kaynaklar için Evet ya da Hayır seçin.")
@@ -699,6 +711,29 @@ def sil_bolumu(p, prosedurler):
         bildir(f"{p['numara']} silindi.")
 
 
+def uyum_bolumu(p, w, k):
+    """Bağlı WPQR'ın özelliklerini WPS değerleriyle yan yana gösterir."""
+    satirlar = kontrol(p, w, k)
+    sorun = sum(1 for s in satirlar if not s[3])
+    st.markdown(f"**WPS – WPQR karşılaştırması:** {w['numara']} (WPQR durumu: {w.get('durum') or '-'})")
+    if sorun:
+        st.warning(f"{sorun} kriter uyuşmuyor ya da bilgisi eksik. Aşağıdan inceleyin.")
+    else:
+        st.success("Tüm kriterler uyuşuyor. Son kararı inceleyerek siz verin.")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"": "✅" if ok else "❌", "Kriter": ad, "WPS": a, "WPQR": b, "Not": n}
+                for ad, a, b, ok, n in satirlar
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+        height=36 * (len(satirlar) + 1),
+    )
+    return sorun
+
+
 def cikti_bolumu(p, form, wpqr_no, k):
     st.markdown("**Çıktı**")
     if form.get("asil_dosya") and st.button("Yüklenen asıl dosyayı getir", key=f"asil_{p['id']}"):
@@ -753,7 +788,8 @@ def ekran():
 
     try:
         malzemeler = harita("malzeme_grubu", lambda s: f"{s['grup_kodu']} [{s['durum']}]")
-        wpqr_adlari = {w["id"]: w["numara"] for w in oku("wpqr")}
+        wpqrlar = {w["id"]: w for w in oku("wpqr")}
+        wpqr_adlari = {i: w["numara"] for i, w in wpqrlar.items()}
         prosedurler = sorted(oku("prosedur"), key=lambda p: p["numara"])
         baglar = {
             b["prosedur_id"]: b["wpqr_id"]
@@ -819,8 +855,41 @@ def ekran():
 
     if k is None:
         st.warning("k katsayısı girilmediği için ısı girdisi hesaplanmıyor.")
-    form_duzenle(p, form, (malzemeler, wpqr_adlari), wpqr_id, k, kilitli)
-    durum_paneli(p, yazabilir, prosedurler, wpqr_id)
+    # WPQR listesinde yalnızca uygun olanlar (ve halen bağlı olan) sunulur
+    uygunlar = {i: w["numara"] for i, w in wpqrlar.items() if uygun_mu(p, w, k)}
+    secilebilir = dict(uygunlar)
+    if wpqr_id in wpqr_adlari:
+        secilebilir[wpqr_id] = wpqr_adlari[wpqr_id]
+    if not kilitli:
+        if uygunlar:
+            st.caption(
+                f"'WPQR No' alanında bu WPS'e uygun {len(uygunlar)} WPQR listelenir. "
+                "Uygunluk kayıtlı değerlere göre hesaplanır; değişiklikten sonra önce Kaydet'e basın."
+            )
+        else:
+            st.warning(
+                "Bu WPS değerlerine uygun WPQR bulunamadı. (Önce formu doldurup kaydedin; "
+                "malzeme grubu, kalınlık ve a ölçüsü formun üst çubuğundadır.)"
+            )
+            if wpqrlar:
+                with st.expander("Neden uygun değil?"):
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "WPQR": w["numara"],
+                                    "Uyuşmayan ya da eksik": ", ".join(
+                                        s[0] for s in kontrol(p, w, k) if not s[3]
+                                    ),
+                                }
+                                for w in wpqrlar.values()
+                            ]
+                        ),
+                        hide_index=True,
+                    )
+    form_duzenle(p, form, (malzemeler, secilebilir), wpqr_id, k, kilitli)
+    sorun = uyum_bolumu(p, wpqrlar[wpqr_id], k) if wpqr_id in wpqrlar else 0
+    durum_paneli(p, yazabilir, prosedurler, wpqr_id, sorun)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
     if yazabilir:
         sil_bolumu(p, prosedurler)

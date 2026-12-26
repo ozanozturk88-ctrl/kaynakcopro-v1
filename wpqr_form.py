@@ -28,7 +28,7 @@ SUTUNLAR = [
     ("cins", "ANA MALZEME CİNSİ", "base material type", 110, "cins"),
     ("grup", "ANA MALZEME GRUBU", "base material group", 90, "malzeme_grubu"),
     ("cap", "DOLGU METALİ ÇAPI", "filler metal diameter", 70, None),
-    ("dolgu", "DOLGU METALİ GRUBU", "filler metal group", 130, None),
+    ("dolgu", "DOLGU METALİ GRUBU", "filler metal group", 130, "sinif"),
     ("gaz", "KORUYUCU GAZ TİPİ", "shielding gas type", 80, "gaz"),
     ("akim", "AKIM (A)", "current", 75, None),
     ("voltaj", "VOLTAJ (V)", "voltage", 70, None),
