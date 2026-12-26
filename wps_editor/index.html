@@ -47,7 +47,7 @@ const alan=(k)=>`<textarea class="h" data-k="${k}" rows="${Math.max(1,String(V.f
 // ---- açılır listeler: forma yalnızca değer yazılır, açıklama sadece listede görünür
 const elle=new Set();
 const norm=x=>{const s=String(x??"").replace(/\s/g,"").toUpperCase(),n=Number(s.replace(",","."));return s!==""&&!isNaN(n)?String(n):s};
-const liste=ad=>ad==="yontem"?A.listeler.yontem.map(y=>{const k=String(y).replace(/\s*\(.*?\)/g,"").trim();return [`${k}-${A.ek}`,""]}):A.listeler[ad];
+const liste=ad=>ad==="yontem"?A.listeler.yontem.map(y=>[String(y).replace(/\s*\(.*?\)/g,"").trim(),""]):ad==="mek"?[["Robot",""],["Manuel",""]]:A.listeler[ad];
 function secim(ad,deger,attr,id){
   if(kilitli)return `<input class="h" value="${e(deger)}" readonly>`;
   if(elle.has(id))return `<input class="h" ${attr} value="${e(deger)}">`;
@@ -81,10 +81,13 @@ function ciz(){
   h+=`<tr><td class="l" colspan="3">WPS No<i>/Rev. No</i></td><td colspan="6"><input class="h" value="${e(A.numara)}" readonly title="Numara değiştirilemez"></td><td colspan="4">${inp("rev",'placeholder="Rev. No"')}</td></tr>`;
   h+=bilgi("WPQR No","Rev. No",sec("wpqr",A.wpqrlar,V.wpqr_id));
   h+=bilgi("Malzeme","Material Specification",inp("malzeme"));
-  h+=bilgi("Malzeme Kapsam","Material Specification Range",inp("malzeme_kapsam"));
+  h+=bilgi("Malzeme Grubu","Material Group",sc("grup","malzeme_grubu"));
+  h+=bilgi("Mekanizasyon","Mechanization",sc("mekanizasyon","mek"));
   h+=bilgi("Kaynak Yöntemleri","Welding Process(es)",sc("yontem","yontem"));
-  h+=bilgi("Plaka veya Boru","Plate or Pipe",inp("plaka_boru"));
+  h+=bilgi("Plaka veya Boru","Plate or Pipe",sc("plaka_boru","tip"));
   h+=bilgi("Boru Çapı","Pipe Diameter",inp("boru_capi"));
+  h+=`<tr><td class="l" colspan="3">Ana Malzeme Kalınlığı (mm)<i>/Base Material Thickness</i></td><td colspan="4">${inp("t1",'placeholder="Parça 1 (t1)"')}</td><td colspan="6">${inp("t2",'placeholder="Parça 2 (t2)"')}</td></tr>`;
+  h+=bilgi("Kaynak Yüksekliği a (mm)","Weld Height",inp("a_olcusu",'placeholder="örn. 3 ya da 2-5 (alın birleşimde boş)"'));
   h+=bilgi("Kalınlık Kapsamı (mm)","Thickness Range",alan("kalinlik_metni"));
   h+=bilgi("Birleştirme tipi","Joint type",sc("birlesim_tipi","birlesim_tipi"));
   h+=bilgi("Kaynak Pozisyonu","Welding Position",sc("pozisyon","pozisyon"));
@@ -123,17 +126,9 @@ function ustCubuk(){
   const d=kilitli?"disabled":"";
   document.getElementById("ust").innerHTML=`<button id="kaydet" ${d}>💾 Kaydet (Ctrl+S)</button>
   <span>Tür <select id="tur" ${d}>${["pWPS","WPS"].map(x=>`<option ${x===V.tur?"selected":""}>${x}</option>`).join("")}</select></span>
-  <span>Malzeme grubu <select id="grup" ${d}><option value="">— seçilmedi —</option>${[...(V.form.grup&&!A.listeler.malzeme_grubu.some(x=>x[0]===V.form.grup)?[[V.form.grup,""]]:[]),...A.listeler.malzeme_grubu].map(x=>`<option value="${e(x[0])}" ${x[0]===V.form.grup?"selected":""}>${e(x[0])}${x[1]?" — "+e(x[1]):""}</option>`).join("")}</select></span>
-  <span>Kalınlık alt <input id="kmin" value="${e(V.kal_min)}" ${ro()}> üst <input id="kmax" value="${e(V.kal_max)}" ${ro()}> mm</span>
-  <span>a alt <input id="amin" value="${e(V.form.a_min)}" ${ro()}> üst <input id="amax" value="${e(V.form.a_max)}" ${ro()}> mm</span>
   <span id="durum">${kilitli?"🔒 Kilitli":""}</span>`;
   document.getElementById("kaydet").onclick=kaydet;
   document.getElementById("tur").onchange=x=>{V.tur=x.target.value;degisti();ciz()};
-  document.getElementById("grup").onchange=x=>{V.form.grup=x.target.value;degisti()};
-  document.getElementById("amin").oninput=x=>{V.form.a_min=x.target.value;degisti()};
-  document.getElementById("amax").oninput=x=>{V.form.a_max=x.target.value;degisti()};
-  document.getElementById("kmin").oninput=x=>{V.kal_min=x.target.value;degisti()};
-  document.getElementById("kmax").oninput=x=>{V.kal_max=x.target.value;degisti()};
 }
 function degisti(){kirli=true;document.getElementById("durum").textContent="● Kaydedilmemiş değişiklik var"}
 function kaydet(){
