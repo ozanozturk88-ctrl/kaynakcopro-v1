@@ -12,13 +12,14 @@ import streamlit.components.v1 as components
 
 from ortak import MEKANIZASYON_ADI, harita, oku, sb
 from teknik_resim import BUCKET, resim_indir
-from uyum import kontrol, uygun_mu
+from uyum import gruplar, kontrol, uygun_mu
 from varyant import sayfalar_halinde
 from wps_form import (
     PASO_ALANLARI,
     excel_uret,
     form_mm_sn,
     genel_araliklar,
+    olculer,
 )
 from wps_yukle import dosya_oku, numara_anahtari, wpqr_bul, wpqr_numarasi
 
@@ -199,6 +200,22 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
         ]
         baslangic.pop("hiz_birimi", None)
     baslangic = form_mm_sn(baslangic)
+    baslangic = dict(baslangic)
+    baslangic["mekanizasyon"] = "Robot" if p["mekanizasyon"] == "robot" else "Manuel"
+    baslangic["yontem"] = re.sub(r"\s*-\s*(ROBOT|MANUEL)\s*$", "", str(baslangic.get("yontem") or ""), flags=re.I)
+
+    def yaz_sayi(x):
+        return "" if x is None else f"{x:g}"
+
+    if "t1" not in baslangic:
+        baslangic["t1"] = yaz_sayi(p.get("kalinlik_min_mm"))
+        baslangic["t2"] = yaz_sayi(p.get("kalinlik_max_mm"))
+    if "a_olcusu" not in baslangic:
+        baslangic["a_olcusu"] = "-".join(
+            dict.fromkeys(str(x) for x in (form.get("a_min"), form.get("a_max")) if x)
+        )
+    if not baslangic.get("grup"):
+        baslangic["grup"] = ", ".join(gruplar(baslangic.get("malzeme_kapsam")))
     gelen = wps_editor(
         anahtar=f"{p['id']}_{ver}_{p['durum']}",
         numara=gorunen_numara(p),
@@ -229,9 +246,10 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
         pasolar = pasolari_oku(yeni_form.get("pasolar") or [])
         yeni_form["pasolar"] = pasolar
         yeni_form["hiz_birimi"] = "mm/sn"
-        kal_min = sayiya(gelen["kal_min"], "Kalınlık alt")
-        kal_max = sayiya(gelen["kal_max"], "Kalınlık üst")
-        hatalar = [aralik_hatasi("Kalınlık", kal_min, kal_max)]
+        kal_min, kal_max, a_min, a_max = olculer(yeni_form)
+        yeni_form["a_min"], yeni_form["a_max"] = a_min, a_max
+        mek = "robot" if yeni_form.get("mekanizasyon") == "Robot" else "elde_torclu"
+        hatalar = []
         for i, x in enumerate(pasolar, start=1):
             for ad, alan in (("Akım", "akim"), ("Gerilim", "gerilim"), ("Hız", "hiz")):
                 hatalar.append(aralik_hatasi(f"{i}. paso {ad}", x[f"{alan}_min"], x[f"{alan}_max"]))
@@ -249,6 +267,7 @@ def form_duzenle(p, form, listeler, wpqr_id, k, kilitli):
             .update(
                 {
                     "tur": gelen["tur"],
+                    "mekanizasyon": mek,
                     "malzeme_grubu_id": next(
                         (i for i, ad in malzemeler.items() if ad.split(" [")[0] == yeni_form.get("grup")),
                         gelen["malzeme_id"],
@@ -285,6 +304,7 @@ def ice_aktar(kayit, carpan, wpqr_adlari, wpqr_ac, asil):
     """Okunan tek bir WPS'i kaydeder; sonuç cümlesini döner."""
     form = dict(kayit["form"])
     form["hiz_birimi"] = "mm/sn"
+    form["a_min"], form["a_max"] = olculer(form)[2:]
     form["pasolar"] = [dict(x) for x in form["pasolar"]]
     for paso in form["pasolar"]:
         for a in ("hiz_min", "hiz_max"):
@@ -298,6 +318,8 @@ def ice_aktar(kayit, carpan, wpqr_adlari, wpqr_ac, asil):
                 "tur": kayit["tur"],
                 "mekanizasyon": kayit["mekanizasyon"],
                 "form": form,
+                "kalinlik_min_mm": olculer(form)[0],
+                "kalinlik_max_mm": olculer(form)[1],
                 **genel_araliklar(form["pasolar"]),
             }
         )
@@ -711,11 +733,11 @@ def sil_bolumu(p, prosedurler):
         bildir(f"{p['numara']} silindi.")
 
 
-def uyum_bolumu(p, w, k):
+def uyum_bolumu(p, w, k, baslik="WPS – WPQR karşılaştırması"):
     """Bağlı WPQR'ın özelliklerini WPS değerleriyle yan yana gösterir."""
     satirlar = kontrol(p, w, k)
     sorun = sum(1 for s in satirlar if not s[3])
-    st.markdown(f"**WPS – WPQR karşılaştırması:** {w['numara']} (WPQR durumu: {w.get('durum') or '-'})")
+    st.markdown(f"**{baslik}:** {w['numara']} (WPQR durumu: {w.get('durum') or '-'})")
     if sorun:
         st.warning(f"{sorun} kriter uyuşmuyor ya da bilgisi eksik. Aşağıdan inceleyin.")
     else:
@@ -861,15 +883,17 @@ def ekran():
     if wpqr_id in wpqr_adlari:
         secilebilir[wpqr_id] = wpqr_adlari[wpqr_id]
     if not kilitli:
-        if uygunlar:
-            st.caption(
-                f"'WPQR No' alanında bu WPS'e uygun {len(uygunlar)} WPQR listelenir. "
-                "Uygunluk kayıtlı değerlere göre hesaplanır; değişiklikten sonra önce Kaydet'e basın."
+        if wpqr_id in uygunlar:
+            pass  # bağlı WPQR uygun; karşılaştırma formun altında
+        elif uygunlar:
+            st.success(
+                f"Bu WPS'e uygun WPQR: {', '.join(uygunlar.values())}. Formdaki 'WPQR No' "
+                "alanından seçip Kaydet'e basın."
             )
         else:
             st.warning(
-                "Bu WPS değerlerine uygun WPQR bulunamadı. (Önce formu doldurup kaydedin; "
-                "malzeme grubu, kalınlık ve a ölçüsü formun üst çubuğundadır.)"
+                "Bu WPS değerlerine uygun WPQR bulunamadı. Formun altında en yakın WPQR ile "
+                "farklar gösteriliyor. (Değişiklikten sonra önce Kaydet'e basın.)"
             )
             if wpqrlar:
                 with st.expander("Neden uygun değil?"):
@@ -889,6 +913,9 @@ def ekran():
                     )
     form_duzenle(p, form, (malzemeler, secilebilir), wpqr_id, k, kilitli)
     sorun = uyum_bolumu(p, wpqrlar[wpqr_id], k) if wpqr_id in wpqrlar else 0
+    if wpqr_id not in wpqrlar and not uygunlar and wpqrlar and not kilitli:
+        en_yakin = min(wpqrlar.values(), key=lambda w: sum(not s[3] for s in kontrol(p, w, k)))
+        uyum_bolumu(p, en_yakin, k, "En yakın WPQR (bağlı değil)")
     durum_paneli(p, yazabilir, prosedurler, wpqr_id, sorun)
     cikti_bolumu(p, form, wpqr_adlari.get(wpqr_id, ""), k)
     if yazabilir:

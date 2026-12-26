@@ -265,6 +265,18 @@ def _sayfa_oku(ws, nesneler):
     ):
         f[anahtar] = s.sagi(s.bul(*etiketler, sutun=(1,)))
     wpqr = s.sagi(s.bul("wpqr no", sutun=(1,)))
+    grup = s.sagi(s.bul("malzeme grubu/", "malzeme grubu /", sutun=(1,)))
+    kapsam = grup or f.get("malzeme_kapsam") or ""
+    f["grup"] = ", ".join(
+        g.replace(",", ".") for g in re.findall(r"(?<![\d.,])\d{1,2}[.,]\d(?!\d)", kapsam)
+    )
+    kalinlik = s.sagi(s.bul("ana malzeme kalinligi", sutun=(1,))).split(" / ")
+    f["t1"], f["t2"] = kalinlik[0], kalinlik[1] if len(kalinlik) > 1 else ""
+    f["a_olcusu"] = s.sagi(s.bul("kaynak yuksekligi", sutun=(1,)))
+    mek = sade(s.sagi(s.bul("mekanizasyon", sutun=(1,))))
+    for k in ("grup", "t1", "t2", "a_olcusu"):
+        if f[k] == "N.A.":
+            f[k] = ""
 
     # ---- paso satırları
     ilgili = s.bul("related information", "ilgili bilgiler")
@@ -377,7 +389,7 @@ def _sayfa_oku(ws, nesneler):
         "sayfa": ws.title,
         "numara": numara.strip(),
         "tur": "pWPS" if re.search(r"\bpWPS\b", baslik_metni) or "pwps" in sade(numara) else "WPS",
-        "mekanizasyon": "robot" if "robot" in sade(f.get("yontem")) else "elde_torclu",
+        "mekanizasyon": "robot" if "robot" in (mek or sade(f.get("yontem"))) else "elde_torclu",
         "wpqr_no": wpqr,
         "form": f,
         "cizim_agiz": agiz_png,

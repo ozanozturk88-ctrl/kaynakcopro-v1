@@ -1,6 +1,7 @@
 # WPS formu: paso hesapları ve forma uygun Excel çıktısı.
 # Programda standart değeri yoktur; tüm değerleri (k dahil) kullanıcı girer.
 
+import re
 from io import BytesIO
 
 from openpyxl import Workbook
@@ -65,6 +66,16 @@ def isi_girdisi(paso, k):
         q(_biri(paso, "gerilim_max", "gerilim_min"), _biri(paso, "akim_max", "akim_min"),
           _biri(paso, "hiz_min", "hiz_max")),
     )
+
+
+def olculer(form):
+    """t1, t2 ve a ölçüsünden (kalınlık alt, üst, a alt, a üst); boşsa None."""
+
+    def sayilar(*degerler):
+        return [float(x.replace(",", ".")) for d in degerler for x in re.findall(r"\d+(?:[.,]\d+)?", str(d or ""))]
+
+    t, a = sayilar(form.get("t1"), form.get("t2")), sayilar(form.get("a_olcusu"))
+    return (min(t, default=None), max(t, default=None), min(a, default=None), max(a, default=None))
 
 
 def genel_araliklar(pasolar):
@@ -181,10 +192,14 @@ def excel_uret(v):
         ("WPS No / Rev. No", f"{f.get('numara_goster') or p['numara']} / {f.get('rev') or '0'}"),
         ("WPQR No / Rev. No", v["wpqr_no"] or ""),
         ("Malzeme / Material Specification", f.get("malzeme") or ""),
-        ("Malzeme Kapsam / Material Specification Range", f.get("malzeme_kapsam") or ""),
+        ("Malzeme Grubu / Material Group", f.get("grup") or f.get("malzeme_kapsam") or ""),
+        ("Mekanizasyon / Mechanization", "Robot" if p.get("mekanizasyon") == "robot" else "Manuel"),
         ("Kaynak Yöntemleri / Welding Process(es)", f.get("yontem") or ""),
         ("Plaka veya Boru / Plate or Pipe", f.get("plaka_boru") or ""),
         ("Boru Çapı / Pipe Diameter", m("boru_capi")),
+        ("Ana Malzeme Kalınlığı (mm) / Base Material Thickness",
+         " / ".join(str(x) for x in (f.get("t1"), f.get("t2")) if x)),
+        ("Kaynak Yüksekliği a (mm) / Weld Height", f.get("a_olcusu") or ""),
         ("Kalınlık Kapsamı (mm) / Thickness Range", f.get("kalinlik_metni") or ""),
         ("Birleştirme Tipi / Joint Type", f.get("birlesim_tipi") or ""),
         ("Kaynak Pozisyonu / Welding Position", f.get("pozisyon") or ""),
@@ -197,19 +212,19 @@ def excel_uret(v):
             ws.row_dimensions[r].height = 15 * (str(deger).count("\n") + 1)
         r += 1
 
-    s.yaz(f"A16:M16", "Kaynak Hazırlık Detayları / Weld Preparation Details (sketch)", kalin=True, bant=True)
-    s.yaz("A17:D17", "Kaynak Ağzı / Joint Design", kalin=True)
-    s.yaz("E17:M17", "Kaynak Sırası / Welding Sequences", kalin=True)
-    s.yaz("A18:D37", "")
-    s.yaz("E18:M37", "")
-    s.resim(v.get("cizim_agiz"), 0, 4, 18, 20)
-    s.resim(v.get("cizim_sira"), 4, 9, 18, 20)
+    s.yaz(f"A19:M19", "Kaynak Hazırlık Detayları / Weld Preparation Details (sketch)", kalin=True, bant=True)
+    s.yaz("A20:D20", "Kaynak Ağzı / Joint Design", kalin=True)
+    s.yaz("E20:M20", "Kaynak Sırası / Welding Sequences", kalin=True)
+    s.yaz("A21:D40", "")
+    s.yaz("E21:M40", "")
+    s.resim(v.get("cizim_agiz"), 0, 4, 21, 20)
+    s.resim(v.get("cizim_sira"), 4, 9, 21, 20)
 
-    s.yaz("A38:M38", "Kaynak Parametreleri / Parameters", kalin=True, bant=True)
-    s.yaz("A39", "Paso ve Kaynak Prosesi", kalin=True)
-    s.yaz("A40", "Run and Welding Process")
-    s.yaz("B39:D39", "Dolgu Metali / Filler Metal", kalin=True)
-    for hucre, metin in (("B40", "Sınıf / Class"), ("C40", "Ebat / Size (mm)"), ("D40", "Marka / Trade Name")):
+    s.yaz("A41:M41", "Kaynak Parametreleri / Parameters", kalin=True, bant=True)
+    s.yaz("A42", "Paso ve Kaynak Prosesi", kalin=True)
+    s.yaz("A43", "Run and Welding Process")
+    s.yaz("B42:D42", "Dolgu Metali / Filler Metal", kalin=True)
+    for hucre, metin in (("B43", "Sınıf / Class"), ("C43", "Ebat / Size (mm)"), ("D43", "Marka / Trade Name")):
         s.yaz(hucre, metin)
     for alan, ust, alt in (
         ("E:F", "Amper (A)", "Current"),
@@ -218,12 +233,12 @@ def excel_uret(v):
         ("L:M", "Isı Girdisi (kJ/mm)", "Heat Input"),
     ):
         a, b = alan.split(":")
-        s.yaz(f"{a}39:{b}39", ust, kalin=True)
-        s.yaz(f"{a}40:{b}40", alt)
-    s.yaz("I39", "Akım Türü / Kutuplama", kalin=True)
-    s.yaz("I40", "Type of Current / Polarity")
+        s.yaz(f"{a}42:{b}42", ust, kalin=True)
+        s.yaz(f"{a}43:{b}43", alt)
+    s.yaz("I42", "Akım Türü / Kutuplama", kalin=True)
+    s.yaz("I43", "Type of Current / Polarity")
 
-    r = 41
+    r = 44
     for paso in f.get("pasolar") or [{}]:
         alt, ust = isi_girdisi(paso, v["k"])
         sutunlar = [
