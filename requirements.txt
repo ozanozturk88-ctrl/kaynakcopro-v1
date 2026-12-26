@@ -5,3 +5,4 @@ Pillow
 streamlit-image-coordinates
 reportlab
 openpyxl
+pypdfium2
