@@ -3,7 +3,7 @@
 <style>
 body{margin:0;font-family:Arial,sans-serif;background:transparent}
 #ust{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#f1f3f4;border:1px solid #ccc;padding:6px;font-size:12px;color:#000;position:sticky;top:0;z-index:5}
-#ust select,#ust input{font-size:12px}
+#ust select,#ust input{font-size:12px;max-width:190px}
 #ust input{width:70px}
 button{cursor:pointer;font-size:12px;padding:4px 10px}
 #kaydet{background:#1e7e34;color:#fff;border:0;border-radius:3px;font-size:13px}
@@ -123,12 +123,15 @@ function ustCubuk(){
   const d=kilitli?"disabled":"";
   document.getElementById("ust").innerHTML=`<button id="kaydet" ${d}>💾 Kaydet (Ctrl+S)</button>
   <span>Tür <select id="tur" ${d}>${["pWPS","WPS"].map(x=>`<option ${x===V.tur?"selected":""}>${x}</option>`).join("")}</select></span>
-  <span>Malzeme grubu ${sec("malzeme_grubu",A.malzemeler,V.malzeme_id)}</span>
+  <span>Malzeme grubu <select id="grup" ${d}><option value="">— seçilmedi —</option>${[...(V.form.grup&&!A.listeler.malzeme_grubu.some(x=>x[0]===V.form.grup)?[[V.form.grup,""]]:[]),...A.listeler.malzeme_grubu].map(x=>`<option value="${e(x[0])}" ${x[0]===V.form.grup?"selected":""}>${e(x[0])}${x[1]?" — "+e(x[1]):""}</option>`).join("")}</select></span>
   <span>Kalınlık alt <input id="kmin" value="${e(V.kal_min)}" ${ro()}> üst <input id="kmax" value="${e(V.kal_max)}" ${ro()}> mm</span>
+  <span>a alt <input id="amin" value="${e(V.form.a_min)}" ${ro()}> üst <input id="amax" value="${e(V.form.a_max)}" ${ro()}> mm</span>
   <span id="durum">${kilitli?"🔒 Kilitli":""}</span>`;
   document.getElementById("kaydet").onclick=kaydet;
   document.getElementById("tur").onchange=x=>{V.tur=x.target.value;degisti();ciz()};
-  document.getElementById("malzeme_grubu").onchange=x=>{V.malzeme_id=x.target.value?+x.target.value:null;degisti()};
+  document.getElementById("grup").onchange=x=>{V.form.grup=x.target.value;degisti()};
+  document.getElementById("amin").oninput=x=>{V.form.a_min=x.target.value;degisti()};
+  document.getElementById("amax").oninput=x=>{V.form.a_max=x.target.value;degisti()};
   document.getElementById("kmin").oninput=x=>{V.kal_min=x.target.value;degisti()};
   document.getElementById("kmax").oninput=x=>{V.kal_max=x.target.value;degisti()};
 }
